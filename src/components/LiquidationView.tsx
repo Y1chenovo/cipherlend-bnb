@@ -567,8 +567,8 @@ function LiquidationSimulator({ locale, protocol }: Pick<LiquidationViewProps, "
           </h2>
           <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
             {zh
-              ? "仅在本地估算，假定清算人资金充足并尝试全额代偿。"
-              : "Local estimate assuming a fully funded liquidator requests full repayment."}
+              ? "仅在本地按报价本金估算（不含 gas），假定清算人资金充足并尝试全额代偿。"
+              : "Local principal-value estimate (excluding gas), assuming a fully funded liquidator requests full repayment."}
             {!protocol?.liveState && (zh ? " 使用示例风险参数。" : " Using example risk parameters.")}
           </p>
         </div>
@@ -586,8 +586,8 @@ function LiquidationSimulator({ locale, protocol }: Pick<LiquidationViewProps, "
       {eligible && estimate?.blockedByRoundingGuard && (
         <p role="status" className="notice mt-4">
           {zh
-            ? "尾差防亏损保护已触发：剩余抵押品向下取整后价值低于代偿本金，链上将静默按 0 结算（清算人不会亏损）。"
-            : "Rounding non-loss guard active: remaining dust collateral rounds below principal value, so on-chain settlement resolves to 0."}
+            ? "尾差防亏损保护已触发：扣押抵押品取整后的报价价值低于代偿本金（不含 gas），链上将静默按 0 结算。"
+            : "Rounding non-loss guard active: truncated seized collateral value falls below repaid principal (excluding gas), so on-chain settlement resolves to 0."}
         </p>
       )}
       <div className="mt-4 grid grid-cols-1 xl:grid-cols-12 gap-5 items-center">

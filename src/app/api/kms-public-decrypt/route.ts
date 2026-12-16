@@ -127,13 +127,13 @@ export async function POST(req: NextRequest) {
       let isUnderwater: boolean;
       if (typeof rawVal === "boolean") {
         isUnderwater = rawVal;
-      } else if (typeof rawVal === "bigint") {
-        isUnderwater = rawVal !== 0n;
-      } else if (typeof rawVal === "number") {
-        isUnderwater = rawVal !== 0;
+      } else if (rawVal === 0n || rawVal === 1n) {
+        isUnderwater = rawVal === 1n;
+      } else if (rawVal === 0 || rawVal === 1) {
+        isUnderwater = rawVal === 1;
       } else {
         return NextResponse.json(
-          { error: "Zama KMS returned an unrecognized clear value type." },
+          { error: "Zama KMS returned a non-boolean clear value for ebool handle." },
           { status: 502 }
         );
       }

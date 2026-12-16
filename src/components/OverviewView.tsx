@@ -19,6 +19,8 @@ interface Props {
   protocol: ProtocolApiResponse | null;
   position: PositionApiResponse | null;
   events: OnChainEventItem[] | null;
+  eventsPartial?: boolean;
+  eventsTruncated?: boolean;
   eventsFailed: boolean;
   walletMode: WalletMode;
   decrypted: DecryptedVaultState | null;
@@ -30,7 +32,7 @@ interface Props {
 }
 
 export default function OverviewView({
-  locale, protocol, position, events, eventsFailed, walletMode,
+  locale, protocol, position, events, eventsPartial = false, eventsTruncated = false, eventsFailed, walletMode,
   decrypted, onQuickDecrypt, onHide, decrypting, refreshing, onNavigateVault,
 }: Props) {
   const zh = locale === "zh";
@@ -149,7 +151,7 @@ export default function OverviewView({
             debt={Number(chart.debtRaw) / 1e6} zh={zh} />}
         </section>
       </div>
-      <Activity locale={locale} events={events} failed={eventsFailed} />
+      <Activity locale={locale} events={events} partial={eventsPartial} truncated={eventsTruncated} failed={eventsFailed} />
       <div className="market-foot">
         <span>{zh ? "存款记录地址" : "Deposit addresses"} · {live.totalUniqueBorrowers}</span>
         <span>{zh ? "健康检查" : "Solvency checks"} · {live.totalCheckRequests}</span>
@@ -178,7 +180,15 @@ function operation(ev: OnChainEventItem) {
   return operations[ev.eventName as keyof typeof operations] ?? [ev.eventName, ev.eventName, CircleDollarSign, "—", "system"] as const;
 }
 
-function Activity({ locale, events, failed }: { locale: Locale; events: OnChainEventItem[] | null; failed: boolean }) {
+function Activity({
+  locale, events, partial, truncated, failed,
+}: {
+  locale: Locale;
+  events: OnChainEventItem[] | null;
+  partial: boolean;
+  truncated: boolean;
+  failed: boolean;
+}) {
   const zh = locale === "zh";
   const [filter, setFilter] = useState("all");
   const [expanded, setExpanded] = useState(false);
@@ -186,7 +196,18 @@ function Activity({ locale, events, failed }: { locale: Locale; events: OnChainE
   return (
     <section className="surface-card activity">
       <div className="activity-heading">
-        <h2>{zh ? "链上动态" : "Market activity"}</h2>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <h2>{zh ? "链上动态" : "Market activity"}</h2>
+          {(partial || truncated) && (
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+              {partial && truncated
+                ? (zh ? "部分区间 · 仅展示最新 60 条" : "Partial window · latest 60 shown")
+                : partial
+                  ? (zh ? "部分区间扫描" : "Partial block window")
+                  : (zh ? "仅展示最新 60 条" : "Latest 60 shown")}
+            </span>
+          )}
+        </div>
         <label className="activity-filter">
           <SlidersHorizontal size={14} />
           <select aria-label={zh ? "筛选动态" : "Filter events"} value={filter} onChange={e => { setFilter(e.target.value); setExpanded(false); }}>

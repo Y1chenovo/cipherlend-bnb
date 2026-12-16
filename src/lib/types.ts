@@ -67,6 +67,8 @@ export interface ProtocolApiResponse {
 
 export interface PositionApiResponse {
   address: Address;
+  snapshotBlock?: number;
+  fetchedAt?: string;
   nativeTbnbWei: string;
   position: {
     collateralHandle: `0x${string}`;

@@ -27,6 +27,8 @@ export async function GET(req: NextRequest) {
         latestBlock: 0,
         scannedRanges: [],
         partial: false,
+        truncated: false,
+        totalDecoded: 0,
       });
     }
 
@@ -136,6 +138,8 @@ export async function GET(req: NextRequest) {
       latestBlock: Number(latestBlock),
       scannedRanges,
       partial: hasMiddleGap || failedChunks > 0,
+      truncated: decoded.length > 60,
+      totalDecoded: decoded.length,
       events: decoded.slice(0, 60),
     });
   } catch (err) {

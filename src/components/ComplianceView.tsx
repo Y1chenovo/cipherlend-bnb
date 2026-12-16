@@ -65,7 +65,8 @@ export default function ComplianceView({
     && targetAddr !== ZERO_ADDR
     && targetAddr.toLowerCase() !== position?.address.toLowerCase();
   const alreadyGranted = hasAuditor && targetAddr.toLowerCase() === activeAuditor.toLowerCase();
-  const canGrant = canUpdate && validTarget && !alreadyGranted;
+  const auditorKeyAligned = !isDemo || protocol?.demoCapabilities?.auditorAligned !== false;
+  const canGrant = canUpdate && auditorKeyAligned && validTarget && !alreadyGranted;
   const canRevoke = canUpdate && hasAuditor;
 
   const copyAddr = async (k: string, val: string) => {
@@ -139,7 +140,8 @@ export default function ComplianceView({
     const bundle = {
       exportedAt: new Date().toISOString(),
       network: "BNB Smart Chain Testnet (Chain ID 97)",
-      protocolBlockNumber: protocol?.blockNumber ?? null,
+      protocolBlockNumber: protocol?.snapshotBlock ?? protocol?.blockNumber ?? null,
+      positionBlockNumber: position?.snapshotBlock ?? null,
       activeContracts: protocol?.addresses ?? null,
       protocolState: protocol?.liveState || null,
       deploymentManifest: protocol?.manifest || null,

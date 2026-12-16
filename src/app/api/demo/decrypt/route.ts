@@ -59,6 +59,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Demo auditor key is not configured." }, { status: 503 });
     }
     const signerAcc = privateKeyToAccount(signerPk);
+    if (role === "auditor") {
+      const expectedAuditor = active.manifest?.demoParticipants?.authorizedAuditor;
+      if (expectedAuditor && signerAcc.address.toLowerCase() !== expectedAuditor.toLowerCase()) {
+        return NextResponse.json(
+          { error: "Demo auditor signer does not match active deployment manifest." },
+          { status: 503 }
+        );
+      }
+    }
 
     const publicClient = getBscPublicClient(active.rpcUrl);
     const snapshotBlock = await publicClient.getBlockNumber();

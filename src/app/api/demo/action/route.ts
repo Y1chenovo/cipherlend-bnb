@@ -69,7 +69,11 @@ export async function POST(req: NextRequest) {
       );
     }
     if (auditorPk && /^0x[0-9a-fA-F]{64}$/.test(auditorPk)) {
-      defaultAuditor = privateKeyToAccount(auditorPk as `0x${string}`).address;
+      const derivedAuditor = privateKeyToAccount(auditorPk as `0x${string}`).address;
+      const expectedAuditor = active.manifest?.demoParticipants?.authorizedAuditor;
+      if (!expectedAuditor || derivedAuditor.toLowerCase() === expectedAuditor.toLowerCase()) {
+        defaultAuditor = derivedAuditor;
+      }
     }
   } catch {
     return NextResponse.json({ error: "Invalid demo signer configuration." }, { status: 503 });

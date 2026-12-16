@@ -143,6 +143,7 @@ function MarketSession({ connectedAddress, activeTab, locale, onNavigateVault }:
   const [protocol, setProtocol] = useState<ProtocolApiResponse | null>(null);
   const [position, setPosition] = useState<PositionApiResponse | null>(null);
   const [events, setEvents] = useState<OnChainEventItem[] | null>(null);
+  const [eventsMeta, setEventsMeta] = useState<{ partial: boolean; truncated: boolean }>({ partial: false, truncated: false });
   const [eventsFailed, setEventsFailed] = useState(false);
   const [decrypted, setDecrypted] = useState<DecryptedVaultState | null>(null);
   const [decrypting, setDecrypting] = useState<"borrower" | "auditor" | null>(null);
@@ -168,9 +169,15 @@ function MarketSession({ connectedAddress, activeTab, locale, onNavigateVault }:
     setRefreshing(true);
     setEventsFailed(false);
     setEvents(null);
+    setEventsMeta({ partial: false, truncated: false });
     // A slow log provider must not delay the price, position or navigation.
-    void readJson<{ events: OnChainEventItem[] }>("/api/events", signal)
-      .then(data => { if (!request.signal.aborted) setEvents(data.events); })
+    void readJson<{ events: OnChainEventItem[]; partial?: boolean; truncated?: boolean }>("/api/events", signal)
+      .then(data => {
+        if (!request.signal.aborted) {
+          setEvents(data.events);
+          setEventsMeta({ partial: Boolean(data.partial), truncated: Boolean(data.truncated) });
+        }
+      })
       .catch(() => { if (!request.signal.aborted) setEventsFailed(true); });
     let next: ProtocolApiResponse | null = null;
     let pos: PositionApiResponse | null = null;
@@ -178,7 +185,8 @@ function MarketSession({ connectedAddress, activeTab, locale, onNavigateVault }:
       next = await readJson<ProtocolApiResponse>("/api/protocol", signal);
       const target = connectedAddress ?? next.manifest?.demoParticipants.healthyVaultBorrower;
       if (target && next.deployed && next.liveState) {
-        const result = await readJson<PositionApiResponse>(`/api/position?address=${target}`, signal);
+        const blockQuery = next.snapshotBlock ? `&blockNumber=${next.snapshotBlock}` : "";
+        const result = await readJson<PositionApiResponse>(`/api/position?address=${target}${blockQuery}`, signal);
         if (result.address.toLowerCase() === target.toLowerCase()) pos = result;
       }
     } catch {
@@ -280,7 +288,8 @@ function MarketSession({ connectedAddress, activeTab, locale, onNavigateVault }:
           {live.paused && <div className="notice">{zh ? "协议暂停中，仍可还款。" : "Protocol paused. Repayment remains available."}</div>}
           {stale && <div className="notice">{zh ? "预言机报价已过期，借款、提取与清算暂停。" : "Oracle price expired. Borrowing, withdrawals and liquidation are unavailable."}</div>}
           {activeTab === "overview" ? (
-            <OverviewView {...common} events={events} eventsFailed={eventsFailed} decrypted={decrypted}
+            <OverviewView {...common} events={events} eventsPartial={eventsMeta.partial} eventsTruncated={eventsMeta.truncated}
+              eventsFailed={eventsFailed} decrypted={decrypted}
               decrypting={!!decrypting} onQuickDecrypt={reveal} onHide={hide}
               onNavigateVault={onNavigateVault} refreshing={refreshing} />
           ) : activeTab === "vault" ? (

@@ -31,8 +31,16 @@ export async function GET(req: NextRequest) {
     }
 
     const client = getBscPublicClient(active.rpcUrl);
-    // Pin all 11 reads to one consistent block snapshot (A6)
-    const snapshotBlock = await client.getBlockNumber();
+    // Pin all 11 reads to one consistent block snapshot (A6); accept optional recent blockNumber from /api/protocol
+    const latestBlock = await client.getBlockNumber();
+    const requestedBlockParam = req.nextUrl.searchParams.get("blockNumber");
+    let snapshotBlock = latestBlock;
+    if (requestedBlockParam && /^\d+$/.test(requestedBlockParam)) {
+      const requested = BigInt(requestedBlockParam);
+      if (requested <= latestBlock && latestBlock - requested <= 256n) {
+        snapshotBlock = requested;
+      }
+    }
     const fetchedAt = new Date().toISOString();
 
     const [

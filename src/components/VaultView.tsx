@@ -697,7 +697,7 @@ export default function VaultView({
 
             {walletMode === "demo" && (
               <button
-                disabled={busy || refreshing || readOnly || !position || decryptBusy !== null || !protocol?.deployed}
+                disabled={busy || refreshing || readOnly || protocol?.demoCapabilities?.canDecryptAuditor === false || !position || decryptBusy !== null || !protocol?.deployed}
                 onClick={() => onReveal("auditor")}
                 className="py-2.5 px-3 rounded-xl text-xs font-semibold bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent-emerald)] disabled:opacity-40 transition flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
