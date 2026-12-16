@@ -112,7 +112,11 @@ export function ProtectionCurveChart({
   }
 
   const spotLtv = effCol * spotPriceUsd > 0 ? (effDebt / (effCol * spotPriceUsd)) * 100 : 0;
-  const liqPrice = effCol > 0 && effDebt > 0 ? effDebt / (effCol * (liqThreshPct / 100)) : 0;
+  // Floor to cents to match on-chain integer liquidationPriceUsd6 calculation
+  const liqPrice =
+    effCol > 0 && effDebt > 0
+      ? Math.floor((effDebt / (effCol * (liqThreshPct / 100))) * 100) / 100
+      : 0;
   const clampedSpotX = toX(Math.min(maxPrice, Math.max(minPrice, spotPriceUsd)));
   const clampedSpotY = toY(spotLtv);
   const liqX = toX(Math.min(maxPrice, Math.max(minPrice, liqPrice)));
@@ -191,9 +195,29 @@ export function ProtectionCurveChart({
         {isDecrypted && liqPrice >= minPrice && liqPrice <= maxPrice && (
           <g>
             <line x1={liqX} y1={yLiq} x2={liqX} y2={padT + innerH} stroke="var(--accent-danger)" strokeDasharray="2 2" strokeOpacity="0.65" />
-            <circle cx={liqX} cy={yLiq} r="4" fill="var(--accent-danger)" />
-            <text x={liqX + 6} y={yLiq + 12} fontSize="9.5" fill="var(--accent-danger)" fontWeight="600" className="font-mono-num">
-              ${liqPrice.toFixed(0)}
+            <circle cx={liqX} cy={yLiq} r="4" fill="var(--accent-danger)" stroke="var(--bg-card)" strokeWidth="1.5" />
+            <rect
+              x={liqX + 7}
+              y={Math.max(padT + 2, yLiq - 19)}
+              width="52"
+              height="16"
+              rx="4"
+              fill="var(--bg-card)"
+              fillOpacity="0.92"
+              stroke="var(--accent-danger)"
+              strokeOpacity="0.5"
+              strokeWidth="0.8"
+            />
+            <text
+              x={liqX + 33}
+              y={Math.max(padT + 13, yLiq - 8)}
+              textAnchor="middle"
+              fontSize="9"
+              fill="var(--accent-danger)"
+              fontWeight="600"
+              className="font-mono-num"
+            >
+              ${liqPrice.toFixed(2)}
             </text>
           </g>
         )}
