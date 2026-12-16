@@ -132,6 +132,7 @@ export default function LiquidationView({
     setProof(null);
     try {
       let txHash: string;
+      let pending = false;
       if (demo) {
         const res = await fetch("/api/demo/action", {
           method: "POST",
@@ -141,6 +142,7 @@ export default function LiquidationView({
         const data = await res.json();
         if (!res.ok || data.ok === false) throw new Error(data.error || "Check request failed");
         txHash = data.txHash;
+        pending = Boolean(data.pending);
       } else {
         if (!connectedAddress || !protocol?.addresses) return;
         txHash = await walletSimpleWrite({
@@ -153,7 +155,9 @@ export default function LiquidationView({
       }
       setFeedback({
         type: "ok",
-        text: zh ? "已提交判定，约 10 秒后可获取 KMS 证明。" : "Check submitted. Allow about 10 seconds for the KMS proof.",
+        text: pending
+          ? (zh ? "判定交易已广播，等待区块确认后即可获取 KMS 证明。" : "Check transaction broadcast; fetch KMS proof once confirmed.")
+          : (zh ? "已提交判定，约 10 秒后可获取 KMS 证明。" : "Check submitted. Allow about 10 seconds for the KMS proof."),
         txHash,
       });
       await onRefreshAll();
@@ -422,8 +426,10 @@ export default function LiquidationView({
             </div>
 
             {!demo && kmsProof?.isUnderwater && (
-              <p className="text-xs leading-relaxed text-[var(--accent-gold)]">
-                {zh ? "极小额清算可能因取整而支付债务却收不到抵押品。" : "Very small repayments can round down to zero collateral received."}
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                {zh
+                  ? "尾差防亏损保护已启用：若扣押抵押品取整后价值低于代偿本金，链上将按 0 结算。"
+                  : "Rounding non-loss guard active: dust settlements whose seized value falls below principal resolve to 0."}
               </p>
             )}
             {!demo && (

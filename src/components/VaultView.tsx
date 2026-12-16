@@ -137,9 +137,13 @@ export default function VaultView({
         if (!res.ok || data.ok === false) throw new Error(data.error || "Transaction failed");
         setStatusMsg({
           type: "ok",
-          text: locale === "zh"
-            ? "交易已确认，请重新解密核对实际结算数量。"
-            : "Transaction confirmed. Reveal your position again to verify the amount settled.",
+          text: data.pending
+            ? locale === "zh"
+              ? "交易已广播至 BSC 测试网，等待区块确认后请刷新解密。"
+              : "Transaction broadcast to BSC Testnet; refresh and reveal once confirmed."
+            : locale === "zh"
+              ? "交易已确认，请重新解密核对实际结算数量。"
+              : "Transaction confirmed. Reveal your position again to verify the amount settled.",
           txHash: data.txHash,
         });
       } else {

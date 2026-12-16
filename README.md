@@ -28,7 +28,7 @@ See [PRIVACY_MODEL.md](./PRIVACY_MODEL.md) for the complete encryption matrix, b
 ## Live BSC Testnet V2.1 Deployment (Chain ID `97`)
 
 - **Live Web Workstation**: https://cipherlend-bnb.vercel.app
-- **CipherLend Core (V2.1)**: [`0xB79fF79D36ea8A96AbF01d97d784DbA080d7729b`](https://testnet.bscscan.com/address/0xB79fF79D36ea8A96AbF01d97d784DbA080d7729b) (`17,915 B` runtime bytecode, `sha256: 930ba2d34a47962f3843c730ee5610971cd1144ceda287f4b29ec20f3715081b`)
+- **CipherLend Core (V2.1)**: [`0xB79fF79D36ea8A96AbF01d97d784DbA080d7729b`](https://testnet.bscscan.com/address/0xB79fF79D36ea8A96AbF01d97d784DbA080d7729b) (`17,937 B` runtime bytecode, `sha256: 930ba2d34a47962f3843c730ee5610971cd1144ceda287f4b29ec20f3715081b`)
 - **ConfidentialWBNB (`cWBNB`, ERC-7984)**: [`0xf010B3B04686c97B56E7390861441E5aC9C4E892`](https://testnet.bscscan.com/address/0xf010B3B04686c97B56E7390861441E5aC9C4E892) (`10,467 B`)
 - **MockWBNB (`tWBNB`, 6-decimal faucet)**: [`0x0e358bDDC8F37aC6113cC391444D577524979202`](https://testnet.bscscan.com/address/0x0e358bDDC8F37aC6113cC391444D577524979202) (`1,880 B`)
 - **Official Zama `cUSDCMock` (Debt/Liquidity)**: [`0xbD875FBC6048461f703691793049Da082CeF9e78`](https://testnet.bscscan.com/address/0xbD875FBC6048461f703691793049Da082CeF9e78)

@@ -85,6 +85,7 @@ export default function ComplianceView({
     setMsg(null);
     try {
       let txHash: string;
+      let pending = false;
       if (isDemo) {
         const res = await fetch("/api/demo/action", {
           method: "POST",
@@ -96,6 +97,7 @@ export default function ComplianceView({
         const data = await res.json();
         if (!res.ok || data.ok !== true) throw new Error(data.error || "ACL update failed");
         txHash = data.txHash;
+        pending = Boolean(data.pending);
       } else {
         if (!connectedAddress || !protocol?.addresses) throw new Error("Connect MetaMask first.");
         txHash = await walletSimpleWrite({
@@ -107,9 +109,11 @@ export default function ComplianceView({
       }
       setMsg({
         type: "ok",
-        text: mode === "grant"
-          ? (zh ? "已授予审计员只读解密权限。" : "Read-only auditor access granted.")
-          : (zh ? "已撤销审计权限并轮换当前密文句柄。" : "Auditor access revoked and active handles rotated."),
+        text: pending
+          ? (zh ? "交易已广播至 BSC 测试网，等待确认后请刷新权限状态。" : "Transaction broadcast; refresh once confirmed.")
+          : mode === "grant"
+            ? (zh ? "已授予审计员只读解密权限。" : "Read-only auditor access granted.")
+            : (zh ? "已撤销审计权限并轮换当前密文句柄。" : "Auditor access revoked and active handles rotated."),
         txHash,
       });
       setAuditorInput("");
@@ -415,7 +419,7 @@ export default function ComplianceView({
                 </div>
                 {(
                   [
-                    ["CipherLend V2", manifest.contracts.cipherLend, manifest.runtimeBytecodeSha256.cipherLend],
+                    ["CipherLend V2.1", manifest.contracts.cipherLend, manifest.runtimeBytecodeSha256.cipherLend],
                     ["ConfidentialWBNB (cWBNB)", manifest.contracts.confidentialWbnb, manifest.runtimeBytecodeSha256.confidentialWbnb],
                     ["MockWBNB", manifest.contracts.mockWbnb, manifest.runtimeBytecodeSha256.mockWbnb],
                     ["cUSDCMock", manifest.zamaProtocol.officialCUsdcMock, "Zama ERC-7984 Wrapper"],
