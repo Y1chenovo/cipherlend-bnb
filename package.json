@@ -1,0 +1,34 @@
+{
+  "name": "cipherlend-bnb",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CipherLend — Confidential Liquidation-Proof Lending & Private Collateral Health Engine on BNB Smart Chain Testnet (Zama FHEVM + ERC-7984)",
+  "scripts": {
+    "dev": "next dev -p 3003",
+    "build": "next build",
+    "start": "next start -p 3003",
+    "lint": "next lint",
+    "test:contract": "forge test -vv",
+    "test": "node --test tests/*.test.mjs",
+    "verify:testnet": "node scripts/verify-live-testnet.mjs",
+    "deploy:testnet": "node scripts/deploy-and-verify-testnet.mjs"
+  },
+  "dependencies": {
+    "@openzeppelin/confidential-contracts": "0.5.3",
+    "@openzeppelin/contracts": "^5.6.1",
+    "@zama-fhe/sdk": "3.9.2",
+    "lucide-react": "^0.511.0",
+    "next": "15.5.29",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "viem": "^2.31.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.8",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.8",
+    "typescript": "^5.8.3"
+  }
+}
