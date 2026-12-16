@@ -37,8 +37,8 @@ html[data-theme="light"] {
   --text-muted: #64748b;
   --accent-emerald: #059669;
   --accent-emerald-soft: rgba(5, 150, 105, 0.1);
-  --accent-gold: #c98a00;
-  --accent-gold-soft: rgba(201, 138, 0, 0.1);
+  --accent-gold: #9a6700;
+  --accent-gold-soft: rgba(154, 103, 0, 0.11);
   --accent-indigo: #4f46e5;
   --accent-indigo-soft: rgba(79, 70, 229, 0.1);
   --accent-danger: #dc2626;

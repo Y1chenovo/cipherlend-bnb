@@ -722,16 +722,16 @@ export default function VaultView({
           </div>
 
           {/* Decrypt Actions */}
-          <div className="mt-5 pt-4 border-t border-[var(--border-subtle)] flex flex-wrap gap-2.5">
+          <div className="mt-5 pt-4 border-t border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               disabled={decryptBusy !== null || !protocol?.deployed}
               onClick={() => handleDecrypt("borrower")}
-              className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl text-xs font-semibold bg-[var(--accent-indigo)] text-white hover:opacity-95 disabled:opacity-40 transition flex items-center justify-center gap-2 cursor-pointer"
+              className="py-2.5 px-3 rounded-xl text-[11px] font-semibold bg-[var(--accent-indigo)] text-white hover:opacity-95 disabled:opacity-40 transition flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               {decryptBusy === "borrower" ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               ) : (
-                <Unlock className="w-4 h-4" />
+                <Unlock className="w-3.5 h-3.5 shrink-0" />
               )}
               {t.vault.decryptBorrowerBtn}
             </button>
@@ -740,12 +740,12 @@ export default function VaultView({
               <button
                 disabled={decryptBusy !== null || !protocol?.deployed}
                 onClick={() => handleDecrypt("auditor")}
-                className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl text-xs font-semibold bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent-emerald)] disabled:opacity-40 transition flex items-center justify-center gap-2 cursor-pointer"
+                className="py-2.5 px-3 rounded-xl text-[11px] font-semibold bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent-emerald)] disabled:opacity-40 transition flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 {decryptBusy === "auditor" ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                 ) : (
-                  <ShieldCheck className="w-4 h-4 text-[var(--accent-emerald)]" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-emerald)] shrink-0" />
                 )}
                 {t.vault.decryptAuditorBtn}
               </button>

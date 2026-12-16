@@ -99,12 +99,12 @@ export default function OverviewView({
       badge: "Collateral",
     },
     {
-      label: "Zama ACL Host (BSC 97)",
+      label: "Zama ACL Host",
       addr: protocol?.zamaProtocol.aclHost,
-      badge: "ACL",
+      badge: "BSC 97",
     },
     {
-      label: "Zama KMS Verifier (BSC 97)",
+      label: "Zama KMS Verifier",
       addr: protocol?.zamaProtocol.kmsVerifier,
       badge: "Threshold KMS",
     },
@@ -115,11 +115,11 @@ export default function OverviewView({
       {/* Row 1: 4 Equal-Height Institutional KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
         <div className="surface-card p-5 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)] truncate">
               {t.overview.oraclePrice}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]">
+            <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium bg-[var(--accent-gold-soft)] text-[var(--accent-gold)] whitespace-nowrap shrink-0">
               Epoch #{live?.oracleEpoch ?? "—"}
             </span>
           </div>
@@ -174,30 +174,30 @@ export default function OverviewView({
             </span>
             <Activity className="w-4 h-4 text-[var(--accent-emerald)]" />
           </div>
-          <div className="mt-3 flex items-baseline gap-4">
-            <div>
+          <div className="mt-3 flex items-baseline justify-between gap-2">
+            <div className="min-w-0">
               <div className="text-2xl font-semibold font-mono-num">
                 {live?.totalUniqueBorrowers ?? 0}
               </div>
-              <div className="text-[11px] text-[var(--text-secondary)]">
+              <div className="text-[11px] text-[var(--text-secondary)] whitespace-nowrap">
                 {locale === "zh" ? "隐私金库" : "Vaults"}
               </div>
             </div>
-            <div className="h-7 w-px bg-[var(--border-subtle)]" />
-            <div>
+            <div className="h-7 w-px bg-[var(--border-subtle)] shrink-0" />
+            <div className="min-w-0">
               <div className="text-2xl font-semibold font-mono-num">
                 {live?.totalCheckRequests ?? 0}
               </div>
-              <div className="text-[11px] text-[var(--text-secondary)]">
+              <div className="text-[11px] text-[var(--text-secondary)] whitespace-nowrap">
                 {locale === "zh" ? "1-Bit 检查" : "1-Bit Checks"}
               </div>
             </div>
-            <div className="h-7 w-px bg-[var(--border-subtle)]" />
-            <div>
+            <div className="h-7 w-px bg-[var(--border-subtle)] shrink-0" />
+            <div className="min-w-0">
               <div className="text-2xl font-semibold font-mono-num text-[var(--accent-emerald)]">
                 {live?.totalLiquidationsExecuted ?? 0}
               </div>
-              <div className="text-[11px] text-[var(--text-secondary)]">
+              <div className="text-[11px] text-[var(--text-secondary)] whitespace-nowrap">
                 {locale === "zh" ? "KMS 清算" : "KMS Liqs"}
               </div>
             </div>

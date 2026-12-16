@@ -299,10 +299,18 @@ export default function LiquidationView({
               </div>
               <div className="surface-elevated p-3">
                 <div className="text-[11px] text-[var(--text-muted)]">
-                  {locale === "zh" ? "绑定上下文 (防过期重放)" : "Bound Context (Anti-Replay)"}
+                  {check && check.requestedAt > 0
+                    ? locale === "zh"
+                      ? "检查绑定上下文"
+                      : "Check Bound Context"
+                    : locale === "zh"
+                    ? "当前金库 & 预言机纪元"
+                    : "Current Vault & Oracle"}
                 </div>
                 <div className="mt-1 font-mono-num text-[var(--text-primary)]">
-                  Nonce #{check?.positionNonce ?? 0} · Epoch #{check?.oracleEpoch ?? 0}
+                  {check && check.requestedAt > 0
+                    ? `Nonce #${check.positionNonce} · Epoch #${check.oracleEpoch}`
+                    : `Nonce #${position?.position.positionNonce ?? 0} · Epoch #${live?.oracleEpoch ?? 0}`}
                 </div>
               </div>
               <div className="col-span-2 surface-elevated p-3 flex items-center justify-between gap-2">

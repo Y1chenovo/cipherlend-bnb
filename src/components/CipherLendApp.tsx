@@ -193,18 +193,18 @@ export default function CipherLendApp() {
       {/* Bottom Live Network Status */}
       <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
         <div className="surface-elevated p-3 space-y-1.5 text-[11px]">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-              <span className="w-2 h-2 rounded-full bg-[var(--accent-emerald)]" />
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)] whitespace-nowrap">
+              <span className="w-2 h-2 rounded-full bg-[var(--accent-emerald)] shrink-0" />
               {t.common.liveTestnet}
             </span>
-            <span className="font-mono-num text-[10px] text-[var(--text-muted)]">
-              {t.common.zamaProto}
+            <span className="font-mono-num text-[10px] text-[var(--text-muted)] whitespace-nowrap">
+              FHEVM #10001
             </span>
           </div>
-          <div className="flex items-center justify-between text-[var(--text-muted)] font-mono-num text-[10px]">
-            <span>Block #{protocol?.blockNumber?.toLocaleString() ?? "—"}</span>
-            <span>
+          <div className="flex items-center justify-between gap-2 text-[var(--text-muted)] font-mono-num text-[10px]">
+            <span className="whitespace-nowrap">#{protocol?.blockNumber?.toLocaleString() ?? "—"}</span>
+            <span className="whitespace-nowrap">
               {protocol?.liveState
                 ? `WBNB ${formatUsd6(protocol.liveState.collateralPriceUsd6, 0)}`
                 : "Syncing"}
@@ -269,16 +269,16 @@ export default function CipherLendApp() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col lg:pl-60 min-w-0">
         {/* Compact Sticky Top Bar */}
-        <header className="sticky top-0 z-20 h-16 px-4 lg:px-7 bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-20 h-16 px-3 sm:px-4 lg:px-7 bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
               onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)]"
+              className="lg:hidden p-2 rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] shrink-0"
               aria-label="Open menu"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h1 className="text-sm sm:text-base font-semibold tracking-tight truncate">
                 {headerMeta[activeTab].title}
               </h1>
@@ -288,11 +288,11 @@ export default function CipherLendApp() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               onClick={() => fetchAll()}
               disabled={refreshing}
-              className="p-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
+              className="hidden sm:inline-flex p-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
               title={t.common.refresh}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
@@ -300,16 +300,16 @@ export default function CipherLendApp() {
 
             <button
               onClick={() => setLocale(locale === "en" ? "zh" : "en")}
-              className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 transition cursor-pointer"
+              className="px-2 sm:px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition cursor-pointer"
               title="Toggle language"
             >
-              <Languages className="w-3.5 h-3.5" />
+              <Languages className="w-3.5 h-3.5 hidden sm:inline" />
               <span>{locale === "en" ? "中文" : "EN"}</span>
             </button>
 
             <button
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              className="p-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
+              className="p-1.5 sm:p-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
               title="Toggle theme"
             >
               {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
@@ -317,15 +317,22 @@ export default function CipherLendApp() {
 
             <button
               onClick={handleConnectWallet}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-[var(--accent-emerald)] transition inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-[var(--accent-emerald)] transition inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Wallet className="w-3.5 h-3.5 text-[var(--accent-emerald)]" />
-              <span className="font-mono-num">
+              <Wallet className="w-3.5 h-3.5 text-[var(--accent-emerald)] shrink-0" />
+              <span className="font-mono-num hidden sm:inline">
                 {walletMode === "metamask" && connectedAddress
                   ? shortAddress(connectedAddress)
                   : targetAddress
                   ? `Demo ${shortAddress(targetAddress, 4, 4)}`
                   : t.common.connectWallet}
+              </span>
+              <span className="font-mono-num sm:hidden">
+                {walletMode === "metamask" && connectedAddress
+                  ? shortAddress(connectedAddress, 4, 3)
+                  : locale === "zh"
+                  ? "演示"
+                  : "Demo"}
               </span>
             </button>
           </div>
