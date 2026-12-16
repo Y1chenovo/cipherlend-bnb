@@ -31,6 +31,9 @@ export async function GET(req: NextRequest) {
     }
 
     const client = getBscPublicClient(active.rpcUrl);
+    // Pin all 11 reads to one consistent block snapshot (A6)
+    const snapshotBlock = await client.getBlockNumber();
+    const fetchedAt = new Date().toISOString();
 
     const [
       positionTuple,
@@ -50,66 +53,78 @@ export async function GET(req: NextRequest) {
         abi: CIPHERLEND_ABI,
         functionName: "getPositionHandles",
         args: [address],
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.cipherLend,
         abi: CIPHERLEND_ABI,
         functionName: "getLiquidationCheck",
         args: [address],
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.cipherLend,
         abi: CIPHERLEND_ABI,
         functionName: "isLiquidationCheckActive",
         args: [address],
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.cipherLend,
         abi: CIPHERLEND_ABI,
         functionName: "getLiquidityHandles",
         args: [address],
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.confidentialWbnb,
         abi: ERC7984_WRAPPER_ABI,
         functionName: "confidentialBalanceOf",
         args: [address],
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.officialCUsdcMock,
         abi: ERC7984_WRAPPER_ABI,
         functionName: "confidentialBalanceOf",
         args: [address],
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.mockWbnb,
         abi: ERC20_MOCK_ABI,
         functionName: "balanceOf",
         args: [address],
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.officialUsdcMock,
         abi: ERC20_MOCK_ABI,
         functionName: "balanceOf",
         args: [address],
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.confidentialWbnb,
         abi: ERC7984_WRAPPER_ABI,
         functionName: "isOperator",
         args: [address, active.cipherLend],
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.officialCUsdcMock,
         abi: ERC7984_WRAPPER_ABI,
         functionName: "isOperator",
         args: [address, active.cipherLend],
+        blockNumber: snapshotBlock,
       }),
-      client.getBalance({ address }),
+      client.getBalance({ address, blockNumber: snapshotBlock }),
     ]);
 
     return NextResponse.json({
       address,
+      snapshotBlock: Number(snapshotBlock),
+      fetchedAt,
       nativeTbnbWei: nativeBalance.toString(),
       position: {
         collateralHandle: positionTuple[0] || ZERO_HANDLE,

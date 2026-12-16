@@ -2,8 +2,8 @@
   "project": "CipherLend",
   "network": "BNB Smart Chain Testnet",
   "chainId": 97,
-  "deployedAt": "2026-12-16T12:00:06.227Z",
-  "deployBlock": 148806740,
+  "deployedAt": "2026-12-16T13:00:53.208Z",
+  "deployBlock": 148814829,
   "rpcUrl": "https://data-seed-prebsc-1-s1.bnbchain.org:8545",
   "explorerUrl": "https://testnet.bscscan.com",
   "zamaProtocol": {
@@ -16,14 +16,14 @@
     "officialCUsdcMock": "0xbD875FBC6048461f703691793049Da082CeF9e78"
   },
   "contracts": {
-    "mockWbnb": "0xEd7A8682d9d89C7563894A0A9732E45820502d81",
-    "confidentialWbnb": "0x7BC680bff46B9317d82a314992781d33648C8B71",
-    "cipherLend": "0xD6bd770B683b8f3eDeB7593f4F12249A83067925"
+    "mockWbnb": "0x0e358bDDC8F37aC6113cC391444D577524979202",
+    "confidentialWbnb": "0xf010B3B04686c97B56E7390861441E5aC9C4E892",
+    "cipherLend": "0xB79fF79D36ea8A96AbF01d97d784DbA080d7729b"
   },
   "runtimeBytecodeSha256": {
     "mockWbnb": "9d86135a57e7e12224dbe10ecdbb8bf531c16fbf6f8f1848948d9f7b6a93dabc",
-    "confidentialWbnb": "bc40fffeac045f8b7853c0a20acd2ed5ba613c4e2098c001c32fd0c2f5db1c57",
-    "cipherLend": "0f4287f4f8ed26d2b782afbdf66d6d1f1bf4126734f9fce89e450ae6f7daa5d9"
+    "confidentialWbnb": "84c3c0da213d8aaf71faf263d8a644074ffba86f09b316c9b3cf36e48af4e010",
+    "cipherLend": "930ba2d34a47962f3843c730ee5610971cd1144ceda287f4b29ec20f3715081b"
   },
   "riskConfig": {
     "initialPriceUsd6": 600000000,
@@ -36,30 +36,30 @@
     "deployerAndLp": "0xb160cD1CD759200142565cb916B97F12d3C818D9",
     "healthyVaultBorrower": "0x3899cD88511f9b20e2c04134b066e936851D30c6",
     "authorizedAuditor": "0x60dC95e95B0aa6Cd7EfFb7f55bCDF69dFFED0863",
-    "liquidatedVaultBorrower": "0x211Cd0e4D5a06f940AF08fB106518Ab21e28276b"
+    "liquidatedVaultBorrower": "0x233Df45E054F79D6643383b96707d574490C6c0C"
   },
   "verifiedLiveResults": {
     "healthyVaultVerifiedCollateralRaw": "5000000",
     "healthyVaultVerifiedDebtRaw": "1500000000",
     "branchlessOverLtvSettledZero": true,
-    "liquidationUnderwaterHandle": "0x60b4fdb65333e7343039b95f8950c1e345be8eea2eff00000000000000610000",
+    "liquidationUnderwaterHandle": "0x24c704d010597cdfa75480116a829d21aaedc0ec83ff00000000000000610000",
     "liquidationKmsCleartext": true,
     "liquidationKmsProofBytes": 489
   },
   "transactions": {
-    "deployMockWbnb": "0x246e1724a073d2b02a7d34109524f8c6c78b25f1aaeb5b93856775bce27d0bd3",
-    "deployConfidentialWbnb": "0xff4e38632cbd762900b82821bdad623ea203450a2cab8d8cde9752bcf1478f2e",
-    "deployCipherLend": "0x4656c97e65dce07857cbdca9fe4d9bb2d142d038b0c37274ac0371318043ebef",
-    "wrapOfficialCUsdc": "0x0c1932d8f48abf8b00288f4000f93d3908889dd0a142fe64e2f459c4009d95fc",
-    "supplyLiquidity": "0xc2bd2c2644e9150f12980e4342697ddcfb15f3156d844d815cd46133a95e2c91",
-    "wrapDemoCWbnb": "0x5fc2f4e7c6970198bd73761fa0894b54b430446e1260944f4c6fa25a70b9a5a7",
-    "demoDepositCollateral": "0x417e4485e942aa26df0f3f6c664cd9405d3e6a12f2185a9691685dfee3ec96a8",
-    "demoHealthyBorrow": "0xc8a97e1809498115e566cba548ac482ae1f9386fa6757debaee43c85bc65f2c2",
-    "demoBranchlessOverLtvBorrow": "0x958c97a364921d4d21b90f505043d099f0eb837027be64afbe677d057cc342a5",
-    "demoGrantAuditor": "0x582269effc52bdfa34ed1851848ea44fdd5b05533329d6d9bb3e2a6109dbcd64",
-    "priceShockTo450": "0xbb741c437705b7a2a6c19e5d4a5ae78c3e3896b064ef62690a55f8bf03ff3a8d",
-    "requestLiquidationCheck": "0xdd79424a5771ebd81ba9c8408210ccab7e713ec7e86d6be734eaf35b311ace4b",
-    "executeLiquidation": "0x0fc99c3b9122969d07159a54072d92e4440e984eda21828835423e939f71386f",
-    "restorePriceTo600": "0x1b4b175904af93cb401bb1b154bdba8f1e8ed5d1bb1608eacbb2d94baf5a7d62"
+    "deployMockWbnb": "0x100ac01e7cd2d6650754a93064bbbc299b211e7738f3d07560782ebef77055aa",
+    "deployConfidentialWbnb": "0x2a3f253f9b3aa6b1c202ce6fd12700ff2c90da66ef416a038884b4cc249d6e66",
+    "deployCipherLend": "0x2b0f72cdf95caa8521feeb302f9f83ff2f565bb3b6f825f9a56bfbcf54b44183",
+    "wrapOfficialCUsdc": "0x0acd0d93ec6801918f1a6ca4778cf8cbae6e1e97abec8865c88c076a5e00e3f3",
+    "supplyLiquidity": "0x08331d3eba2e6f28e49d13d7a6fafb7704148924c5803276c3b47dfaf7b1dc46",
+    "wrapDemoCWbnb": "0x87265fc11f57971b4334d38675a5d2cafd2d0cd11d3270556f84d4a2a0d8dc4a",
+    "demoDepositCollateral": "0x34fdad6f08b10f6987222cd4edcad3c8618fd53c78533196db6a6f0985ba9a5e",
+    "demoHealthyBorrow": "0xa2bd9c9efce2acc330e8040f0c1eda22b9ce29e5c879166280b49ac0899706c0",
+    "demoBranchlessOverLtvBorrow": "0x4f56bef7190f4bfc4e7695a67889db9837e7bc624d202ec916cbd2841a038876",
+    "demoGrantAuditor": "0x1557de8797dff605c62597bc483d8d4c2c9522d3ddada479b5c9355d24896950",
+    "priceShockTo450": "0xf70491c010f111aed2ed40bb82706479f7cbe2d9c932a246b010e0dd378eee72",
+    "requestLiquidationCheck": "0xad025e92a6c8ae7e378624ae464ec1503990c0c1a4fa397fed70302a8511904d",
+    "executeLiquidation": "0x670ba78dab8b2254b56e0158538788e50156df82d4c4cd5dfcfab9a0e2809d27",
+    "restorePriceTo600": "0xe0b574db28d5f90ebfadc444bf2f62b0224daf116a2c5115564b170c497300fe"
   }
 }

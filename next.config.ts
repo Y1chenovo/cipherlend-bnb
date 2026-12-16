@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  devIndicators: false,
   poweredByHeader: false,
   serverExternalPackages: ["@zama-fhe/sdk", "@fhevm/sdk"],
   outputFileTracingIncludes: {

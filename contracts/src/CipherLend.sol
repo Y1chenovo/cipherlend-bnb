@@ -322,8 +322,8 @@ contract CipherLend is ZamaBscConfig, Ownable2Step, ReentrancyGuard {
 
     /**
      * @notice Deposits confidential `cWBNB` collateral into the caller's encrypted vault.
-     * @dev    Always permitted (even if oracle is stale) so borrowers can reinforce collateral anytime.
-     *         Increments `positionNonce[msg.sender]` to immediately invalidate pending liquidation checks.
+     * @dev    Always permitted when not paused (even if oracle is stale) so borrowers can reinforce collateral.
+     *         Pending liquidation checks are homomorphically re-verified against live balances at execution time.
      */
     function depositCollateral(externalEuint64 encryptedAmount, bytes calldata inputProof)
         external
@@ -431,7 +431,7 @@ contract CipherLend is ZamaBscConfig, Ownable2Step, ReentrancyGuard {
     /**
      * @notice Repays confidential `cUSDCMock` debt, automatically capped at the borrower's encrypted debt.
      * @dev    Always permitted (even when paused or oracle stale) so borrowers are never trapped.
-     *         Increments `positionNonce[msg.sender]` to immediately invalidate pending liquidation checks.
+     *         Pending liquidation checks are homomorphically re-verified against live debt at execution time.
      */
     function repay(externalEuint64 encryptedAmount, bytes calldata inputProof) external nonReentrant {
         euint64 requested = FHE.fromExternal(encryptedAmount, inputProof);
@@ -578,7 +578,8 @@ contract CipherLend is ZamaBscConfig, Ownable2Step, ReentrancyGuard {
         uint256 bonusFactor100 = uint256(BPS_DENOMINATOR + liquidationBonusBps) * 100;
         uint256 price = uint256(collateralPriceUsd6);
         usdPerCollatQ32 = uint128((price << 32) / bonusFactor100);
-        collatPerUsdQ40 = uint128((bonusFactor100 << 40) / price);
+        // Round Q40 seizure rate up by <= 1 LSB so 0% bonus at non-power-of-two prices stays >= 1.0x principal
+        collatPerUsdQ40 = uint128(((bonusFactor100 << 40) + price - 1) / price);
     }
 
     function _settleLiquidationTransfer(address borrower, address liquidator, euint64 requestedRepay) internal {
@@ -586,27 +587,42 @@ contract CipherLend is ZamaBscConfig, Ownable2Step, ReentrancyGuard {
         euint64 currentCollat = _zeroIfUninit(_collateral[borrower]);
         (uint128 usdPerCollatQ32, uint128 collatPerUsdQ40) = _liquidationRates();
 
-        euint64 actualRepaid;
+        euint64 repayTarget;
+        euint64 candSeize;
         {
-            // Homomorphically re-verify underwater status at execution time:
-            // - Genuine collateral top-up / repayment before execution silently resolves liquidation to 0 (safe!)
-            // - Zero-value nonce spam cannot cancel or revert liquidation (DoS-resistant!)
+            // 1. Homomorphically re-verify underwater status at execution time (DoS-resistant against 0-spam,
+            //    while protecting borrowers who genuinely topped up or repaid before execution).
             ebool stillUnderwater = _isUnderwater(currentCollat, currentDebt);
             euint128 maxCoverable128 = FHE.shr(FHE.mul(FHE.asEuint128(currentCollat), usdPerCollatQ32), uint8(32));
             euint64 cappedTarget = FHE.min(
                 FHE.min(requestedRepay, currentDebt),
                 FHE.asEuint64(FHE.min(maxCoverable128, uint128(type(uint64).max)))
             );
-            euint64 repayTarget = FHE.select(stillUnderwater, cappedTarget, FHE.asEuint64(0));
-            FHE.allowTransient(repayTarget, address(debtToken));
-            actualRepaid = debtToken.confidentialTransferFrom(liquidator, address(this), repayTarget);
+
+            // 2. Compute candidate seizure BEFORE charging liquidator and enforce the quoted non-loss guard:
+            //    candSeize > 0 && candSeize * priceUsd6 >= cappedTarget * 1e6 (prevents dust rounding loss).
+            euint128 candSeize128 = FHE.shr(FHE.mul(FHE.asEuint128(cappedTarget), collatPerUsdQ40), uint8(40));
+            candSeize = FHE.asEuint64(FHE.min(candSeize128, FHE.asEuint128(currentCollat)));
+
+            ebool nonZeroSeize = FHE.gt(candSeize, FHE.asEuint64(0));
+            ebool valueNonLoss = FHE.ge(
+                FHE.mul(FHE.asEuint128(candSeize), uint128(collateralPriceUsd6)),
+                FHE.mul(FHE.asEuint128(cappedTarget), uint128(1_000_000))
+            );
+            ebool executable = FHE.and(stillUnderwater, FHE.and(nonZeroSeize, valueNonLoss));
+            repayTarget = FHE.select(executable, cappedTarget, FHE.asEuint64(0));
         }
 
-        euint64 seizeAmount;
-        {
-            euint128 seizeRaw128 = FHE.shr(FHE.mul(FHE.asEuint128(actualRepaid), collatPerUsdQ40), uint8(40));
-            seizeAmount = FHE.asEuint64(FHE.min(seizeRaw128, FHE.asEuint128(currentCollat)));
-        }
+        FHE.allowTransient(repayTarget, address(debtToken));
+        euint64 actualRepaid = debtToken.confidentialTransferFrom(liquidator, address(this), repayTarget);
+
+        // ERC-7984 confidentialTransferFrom is atomic (transfers repayTarget or 0).
+        // Release candSeize strictly when actualRepaid > 0 and equals repayTarget.
+        euint64 seizeAmount = FHE.select(
+            FHE.and(FHE.gt(actualRepaid, FHE.asEuint64(0)), FHE.eq(actualRepaid, repayTarget)),
+            candSeize,
+            FHE.asEuint64(0)
+        );
 
         _debt[borrower] = FHESafeMath.saturatingSub(currentDebt, actualRepaid);
         _collateral[borrower] = FHESafeMath.saturatingSub(currentCollat, seizeAmount);
@@ -881,7 +897,9 @@ contract CipherLend is ZamaBscConfig, Ownable2Step, ReentrancyGuard {
             ltvBps < MIN_LTV_BPS ||
             liqThresholdBps > MAX_LIQ_THRESHOLD_BPS ||
             uint256(ltvBps) + uint256(MIN_LTV_LIQ_BUFFER_BPS) > uint256(liqThresholdBps) ||
-            liqBonusBps > MAX_LIQ_BONUS_BPS
+            liqBonusBps > MAX_LIQ_BONUS_BPS ||
+            uint256(liqThresholdBps) * uint256(BPS_DENOMINATOR + liqBonusBps) >
+                uint256(BPS_DENOMINATOR) * uint256(BPS_DENOMINATOR)
         ) {
             revert InvalidRiskParameters();
         }

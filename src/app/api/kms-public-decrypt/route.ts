@@ -31,12 +31,23 @@ export async function POST(req: NextRequest) {
   }
 
   const borrower = validateEvmAddress(body?.borrower);
-  const requestedHandle = body?.handle ? validateBytes32(body.handle) : null;
   if (!borrower) {
     return NextResponse.json(
       { error: "Valid CipherLend borrower EVM address is required to scope KMS verification." },
       { status: 400 }
     );
+  }
+
+  // A2: Reject malformed optional handle with 400 instead of silently ignoring it
+  let requestedHandle: `0x${string}` | null = null;
+  if (body?.handle !== undefined && body?.handle !== null && body?.handle !== "") {
+    requestedHandle = validateBytes32(body.handle);
+    if (!requestedHandle) {
+      return NextResponse.json(
+        { error: "Malformed optional handle; expected 32-byte 0x-prefixed hex." },
+        { status: 400 }
+      );
+    }
   }
 
   try {
@@ -46,25 +57,49 @@ export async function POST(req: NextRequest) {
     }
 
     const publicClient = getBscPublicClient(active.rpcUrl);
+    const snapshotBlock = await publicClient.getBlockNumber();
 
-    // Restrict KMS proxy strictly to the authentic on-chain handle registered on CipherLend for `borrower`
-    const check = await publicClient.readContract({
-      address: active.cipherLend,
-      abi: CIPHERLEND_ABI,
-      functionName: "getLiquidationCheck",
-      args: [borrower],
-    });
+    // Pin check & active-status lookup to the exact same block
+    const [check, isActive] = await Promise.all([
+      publicClient.readContract({
+        address: active.cipherLend,
+        abi: CIPHERLEND_ABI,
+        functionName: "getLiquidationCheck",
+        args: [borrower],
+        blockNumber: snapshotBlock,
+      }),
+      publicClient.readContract({
+        address: active.cipherLend,
+        abi: CIPHERLEND_ABI,
+        functionName: "isLiquidationCheckActive",
+        args: [borrower],
+        blockNumber: snapshotBlock,
+      }),
+    ]);
+
     const onChainHandle = check.underwaterHandle;
-    if (!onChainHandle || onChainHandle === ZERO_HANDLE) {
+    if (!onChainHandle || onChainHandle === ZERO_HANDLE || check.requestedAt === 0n) {
       return NextResponse.json(
-        { error: "No liquidation check handle registered on CipherLend for this borrower." },
+        { error: "No liquidation check registered on CipherLend for this borrower." },
         { status: 404 }
       );
     }
     if (requestedHandle && requestedHandle.toLowerCase() !== onChainHandle.toLowerCase()) {
       return NextResponse.json(
         { error: "Requested handle does not match the borrower's active CipherLend liquidation check." },
-        { status: 400 }
+        { status: 409 }
+      );
+    }
+    if (check.executed) {
+      return NextResponse.json(
+        { error: "This liquidation check has already been executed." },
+        { status: 409 }
+      );
+    }
+    if (!isActive) {
+      return NextResponse.json(
+        { error: "This liquidation check is expired or stale for the current oracle epoch." },
+        { status: 409 }
       );
     }
 
@@ -80,12 +115,42 @@ export async function POST(req: NextRequest) {
 
     try {
       const result = await sdk.decryption.decryptPublicValues([onChainHandle]);
-      const clearVal = result.clearValues[onChainHandle];
+      const clearMap = result?.clearValues as Record<string, unknown> | undefined;
+      if (!clearMap || !Object.prototype.hasOwnProperty.call(clearMap, onChainHandle)) {
+        return NextResponse.json(
+          { error: "Zama KMS returned an incomplete decryption response (missing clear value)." },
+          { status: 502 }
+        );
+      }
+
+      const rawVal = clearMap[onChainHandle];
+      let isUnderwater: boolean;
+      if (typeof rawVal === "boolean") {
+        isUnderwater = rawVal;
+      } else if (typeof rawVal === "bigint") {
+        isUnderwater = rawVal !== 0n;
+      } else if (typeof rawVal === "number") {
+        isUnderwater = rawVal !== 0;
+      } else {
+        return NextResponse.json(
+          { error: "Zama KMS returned an unrecognized clear value type." },
+          { status: 502 }
+        );
+      }
+
+      if (!result.decryptionProof || typeof result.decryptionProof !== "string" || result.decryptionProof.length < 4) {
+        return NextResponse.json(
+          { error: "Zama KMS response omitted decryptionProof." },
+          { status: 502 }
+        );
+      }
+
       return NextResponse.json({
         borrower,
+        snapshotBlock: Number(snapshotBlock),
         handle: onChainHandle,
-        isUnderwater: Boolean(clearVal),
-        clearValue: typeof clearVal === "bigint" ? clearVal.toString() : clearVal,
+        isUnderwater,
+        clearValue: typeof rawVal === "bigint" ? rawVal.toString() : rawVal,
         decryptionProof: result.decryptionProof,
         abiEncodedClearValues: result.abiEncodedClearValues,
         proofBytes: (result.decryptionProof.length - 2) / 2,

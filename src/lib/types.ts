@@ -10,7 +10,16 @@ export interface ProtocolApiResponse {
   deployed: boolean;
   chainId: number;
   blockNumber: number;
+  snapshotBlock?: number;
+  fetchedAt?: string;
   demoConfigured: boolean;
+  demoCapabilities?: {
+    borrowerAligned: boolean;
+    auditorAligned: boolean;
+    canWrite: boolean;
+    canDecryptBorrower: boolean;
+    canDecryptAuditor: boolean;
+  };
   zamaProtocol: {
     chainId: number;
     protocolId: number;
@@ -95,7 +104,7 @@ export interface OnChainEventItem {
   blockNumber: number;
   logIndex: number;
   args: Record<string, string | number | boolean>;
-  plaintextAmountLeaked: false;
+  plaintextAmountLeaked?: false;
 }
 
 export interface DecryptedVaultState {

@@ -31,9 +31,9 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const borrowerPk = process.env.DEMO_BORROWER_PRIVATE_KEY as `0x${string}` | undefined;
-    const auditorPk = process.env.DEMO_AUDITOR_PRIVATE_KEY as `0x${string}` | undefined;
-    if (!borrowerPk) {
+    const borrowerPk = process.env.DEMO_BORROWER_PRIVATE_KEY?.trim() as `0x${string}` | undefined;
+    const auditorPk = process.env.DEMO_AUDITOR_PRIVATE_KEY?.trim() as `0x${string}` | undefined;
+    if (!borrowerPk || !/^0x[0-9a-fA-F]{64}$/.test(borrowerPk)) {
       return NextResponse.json(
         { error: "Server testnet demo wallet is not configured." },
         { status: 503 }
@@ -46,13 +46,22 @@ export async function POST(req: NextRequest) {
     }
 
     const borrowerAcc = privateKeyToAccount(borrowerPk);
+    const expectedBorrower = active.manifest?.demoParticipants?.healthyVaultBorrower;
+    if (expectedBorrower && borrowerAcc.address.toLowerCase() !== expectedBorrower.toLowerCase()) {
+      return NextResponse.json(
+        { error: "Demo borrower signer does not match active deployment manifest." },
+        { status: 503 }
+      );
+    }
+
     const signerPk = role === "auditor" ? auditorPk : borrowerPk;
-    if (!signerPk) {
+    if (!signerPk || !/^0x[0-9a-fA-F]{64}$/.test(signerPk)) {
       return NextResponse.json({ error: "Demo auditor key is not configured." }, { status: 503 });
     }
     const signerAcc = privateKeyToAccount(signerPk);
 
     const publicClient = getBscPublicClient(active.rpcUrl);
+    const snapshotBlock = await publicClient.getBlockNumber();
     const walletClient = createWalletClient({
       account: signerAcc,
       chain: BSC_TESTNET_CHAIN,
@@ -65,18 +74,21 @@ export async function POST(req: NextRequest) {
         abi: CIPHERLEND_ABI,
         functionName: "getPositionHandles",
         args: [borrowerAcc.address],
+        blockNumber: snapshotBlock,
       }),
       publicClient.readContract({
         address: active.confidentialWbnb,
         abi: ERC7984_WRAPPER_ABI,
         functionName: "confidentialBalanceOf",
         args: [borrowerAcc.address],
+        blockNumber: snapshotBlock,
       }),
       publicClient.readContract({
         address: active.officialCUsdcMock,
         abi: ERC7984_WRAPPER_ABI,
         functionName: "confidentialBalanceOf",
         args: [borrowerAcc.address],
+        blockNumber: snapshotBlock,
       }),
     ]);
 
@@ -94,7 +106,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Filter out uninitialized ZERO_HANDLE slots before querying Zama KMS (maps directly to 0n)
     const nonZeroInputs = allCandidates.filter((item) => item.encryptedValue !== ZERO_HANDLE);
     let decrypted: Record<string, unknown> = {};
 
@@ -116,11 +127,18 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const readBig = (h: `0x${string}`) =>
-      h === ZERO_HANDLE ? 0n : BigInt(String(decrypted[h] ?? 0n));
+    // A2: Only uninitialized ZERO_HANDLE maps to 0n; missing non-zero handle values fail cleanly!
+    const readBigStrict = (h: `0x${string}`): bigint => {
+      if (h === ZERO_HANDLE) return 0n;
+      if (!Object.prototype.hasOwnProperty.call(decrypted, h) || decrypted[h] === undefined || decrypted[h] === null) {
+        throw new Error("Incomplete Zama KMS user decryption response for non-zero handle.");
+      }
+      return BigInt(String(decrypted[h]));
+    };
 
     return NextResponse.json({
       role,
+      snapshotBlock: Number(snapshotBlock),
       borrowerAddress: borrowerAcc.address,
       signerAddress: signerAcc.address,
       positionNonce: Number(positionTuple[2]),
@@ -130,10 +148,10 @@ export async function POST(req: NextRequest) {
         debtHandle,
       },
       decrypted: {
-        collateralRaw: readBig(colHandle).toString(),
-        debtRaw: readBig(debtHandle).toString(),
-        walletCWbnbRaw: role === "borrower" ? readBig(cWbnbHandle || ZERO_HANDLE).toString() : null,
-        walletCUsdcRaw: role === "borrower" ? readBig(cUsdcHandle || ZERO_HANDLE).toString() : null,
+        collateralRaw: readBigStrict(colHandle).toString(),
+        debtRaw: readBigStrict(debtHandle).toString(),
+        walletCWbnbRaw: role === "borrower" ? readBigStrict(cWbnbHandle || ZERO_HANDLE).toString() : null,
+        walletCUsdcRaw: role === "borrower" ? readBigStrict(cUsdcHandle || ZERO_HANDLE).toString() : null,
       },
     });
   } catch (err) {

@@ -59,10 +59,15 @@ export async function connectMetaMaskBscTestnet(): Promise<{
     }
   }
 
-  return {
-    address: accounts[0] as Address,
-    chainId: 97,
-  };
+  // Adding a network does not guarantee the wallet selected it or kept the same account.
+  const [chainId, selected] = await Promise.all([
+    window.ethereum.request({ method: "eth_chainId" }),
+    window.ethereum.request({ method: "eth_accounts" }),
+  ]);
+  if (Number(chainId) !== 97 || !selected[0]) {
+    throw new Error("Select BNB Smart Chain Testnet and reconnect your wallet.");
+  }
+  return { address: selected[0], chainId: 97 };
 }
 
 async function getBrowserClients(account: Address) {
@@ -80,6 +85,26 @@ async function getBrowserClients(account: Address) {
     transport: custom(window.ethereum),
   });
   return { publicClient, walletClient };
+}
+
+async function confirmWalletTransaction(
+  client: Awaited<ReturnType<typeof getBrowserClients>>["publicClient"],
+  hash: `0x${string}`,
+  action: string
+) {
+  let replaced = false;
+  const receipt = await client.waitForTransactionReceipt({
+    hash,
+    confirmations: 1,
+    onReplaced: ({ reason }) => { replaced = reason !== "repriced"; },
+  }).catch((cause) => {
+    throw new Error(`${action} submitted. Check ${hash} on BscScan before retrying.`, { cause });
+  });
+  if (replaced) throw new Error(`${action} cancelled or replaced (${hash}).`);
+  if (receipt.status !== "success") {
+    throw new Error(`${action} reverted (${receipt.transactionHash}).`);
+  }
+  return receipt.transactionHash;
 }
 
 async function createBrowserZamaSdk(account: Address) {
@@ -128,8 +153,12 @@ export async function walletDecryptHandles(params: {
   const { sdk } = await createBrowserZamaSdk(params.account);
   try {
     const res = await sdk.decryption.decryptValues(nonZero);
-    for (const [k, v] of Object.entries(res)) {
-      out[k] = typeof v === "bigint" ? v : BigInt(String(v || 0));
+    for (const { encryptedValue } of nonZero) {
+      const value = res[encryptedValue];
+      if (value == null || !/^\d+$/.test(String(value))) {
+        throw new Error("Decryption returned an incomplete balance.");
+      }
+      out[encryptedValue] = BigInt(String(value));
     }
     return out;
   } finally {
@@ -160,8 +189,7 @@ export async function walletExecuteEncryptedAction(params: {
       functionName: params.action,
       args: [enc.encryptedValues[0], enc.inputProof],
     });
-    await publicClient.waitForTransactionReceipt({ hash, confirmations: 1 });
-    return hash;
+    return await confirmWalletTransaction(publicClient, hash, params.action);
   } finally {
     sdk.dispose();
   }
@@ -183,7 +211,7 @@ export async function walletMintAndWrap(params: {
     functionName: "mint",
     args: [params.account, params.amountRaw],
   });
-  await publicClient.waitForTransactionReceipt({ hash: mintHash, confirmations: 1 });
+  await confirmWalletTransaction(publicClient, mintHash, "Mint");
 
   const appHash = await walletClient.writeContract({
     address: params.underlyingToken,
@@ -191,7 +219,7 @@ export async function walletMintAndWrap(params: {
     functionName: "approve",
     args: [params.wrapperToken, params.amountRaw],
   });
-  await publicClient.waitForTransactionReceipt({ hash: appHash, confirmations: 1 });
+  await confirmWalletTransaction(publicClient, appHash, "Approval");
 
   const wrapHash = await walletClient.writeContract({
     address: params.wrapperToken,
@@ -199,7 +227,7 @@ export async function walletMintAndWrap(params: {
     functionName: "wrap",
     args: [params.account, params.amountRaw],
   });
-  await publicClient.waitForTransactionReceipt({ hash: wrapHash, confirmations: 1 });
+  const confirmedWrap = await confirmWalletTransaction(publicClient, wrapHash, "Wrap");
 
   const isOp = await publicClient.readContract({
     address: params.wrapperToken,
@@ -215,10 +243,10 @@ export async function walletMintAndWrap(params: {
       functionName: "setOperator",
       args: [params.cipherLend, until],
     });
-    await publicClient.waitForTransactionReceipt({ hash: opHash, confirmations: 1 });
+    await confirmWalletTransaction(publicClient, opHash, "Operator approval");
   }
 
-  return wrapHash;
+  return confirmedWrap;
 }
 
 export async function walletSimpleWrite(params: {
@@ -237,8 +265,7 @@ export async function walletSimpleWrite(params: {
     functionName: params.functionName,
     args: params.args as never,
   });
-  await publicClient.waitForTransactionReceipt({ hash, confirmations: 1 });
-  return hash;
+  return confirmWalletTransaction(publicClient, hash, params.functionName);
 }
 
 export async function walletExecuteLiquidation(params: {
@@ -271,8 +298,7 @@ export async function walletExecuteLiquidation(params: {
         params.decryptionProof,
       ],
     });
-    await publicClient.waitForTransactionReceipt({ hash, confirmations: 1 });
-    return hash;
+    return await confirmWalletTransaction(publicClient, hash, "Liquidation");
   } finally {
     sdk.dispose();
   }

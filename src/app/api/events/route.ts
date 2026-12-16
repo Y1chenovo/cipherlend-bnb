@@ -13,7 +13,6 @@ interface DecodedEventItem {
   blockNumber: number;
   logIndex: number;
   args: Record<string, string | number | boolean>;
-  plaintextAmountLeaked: false;
 }
 
 export async function GET(req: NextRequest) {
@@ -23,27 +22,42 @@ export async function GET(req: NextRequest) {
   try {
     const active = getActiveAddresses();
     if (!active.deployed) {
-      return NextResponse.json({ events: [], latestBlock: 0 });
+      return NextResponse.json({
+        events: [],
+        latestBlock: 0,
+        scannedRanges: [],
+        partial: false,
+      });
     }
 
     const client = getBscPublicClient(active.rpcUrl);
     const latestBlock = await client.getBlockNumber();
     const deployBlock = BigInt(active.manifest?.deployBlock || 0);
 
-    // BSC Testnet public RPC limits eth_getLogs span (~4,500 blocks per chunk).
-    // Query recent 4,500 blocks plus deployment window if further back.
+    // BSC Testnet public RPC caps eth_getLogs span (~4,500 blocks/chunk).
     const ranges: Array<[bigint, bigint]> = [];
     const CHUNK = 4_500n;
     const recentFrom = latestBlock > CHUNK ? latestBlock - CHUNK : 0n;
     const clampedRecentFrom = deployBlock > recentFrom ? deployBlock : recentFrom;
     ranges.push([clampedRecentFrom, latestBlock]);
 
+    let hasMiddleGap = false;
     if (deployBlock > 0n && deployBlock < clampedRecentFrom) {
-      const deployTo = deployBlock + CHUNK < clampedRecentFrom - 1n ? deployBlock + CHUNK : clampedRecentFrom - 1n;
+      const deployTo =
+        deployBlock + CHUNK < clampedRecentFrom - 1n
+          ? deployBlock + CHUNK
+          : clampedRecentFrom - 1n;
       ranges.push([deployBlock, deployTo]);
+      if (deployTo + 1n < clampedRecentFrom) {
+        hasMiddleGap = true;
+      }
     }
 
     const allLogs = [];
+    const scannedRanges: Array<{ fromBlock: number; toBlock: number }> = [];
+    let succeededChunks = 0;
+    let failedChunks = 0;
+
     for (const [fromBlock, toBlock] of ranges) {
       try {
         const logs = await client.getLogs({
@@ -52,8 +66,9 @@ export async function GET(req: NextRequest) {
           toBlock,
         });
         allLogs.push(...logs);
+        scannedRanges.push({ fromBlock: Number(fromBlock), toBlock: Number(toBlock) });
+        succeededChunks += 1;
       } catch {
-        // Fallback to tighter 1,500 block window if RPC throttles range
         const tightFrom = toBlock > 1_500n ? toBlock - 1_500n : fromBlock;
         try {
           const logs = await client.getLogs({
@@ -62,10 +77,21 @@ export async function GET(req: NextRequest) {
             toBlock,
           });
           allLogs.push(...logs);
+          scannedRanges.push({ fromBlock: Number(tightFrom), toBlock: Number(toBlock) });
+          succeededChunks += 1;
+          if (tightFrom > fromBlock) hasMiddleGap = true;
         } catch {
-          // Ignore single chunk failure; return whatever logs succeeded
+          failedChunks += 1;
         }
       }
+    }
+
+    // A5: Never disguise total RPC failure as an empty 200 log stream
+    if (succeededChunks === 0) {
+      return NextResponse.json(
+        { error: "Unable to query on-chain event logs from BSC Testnet RPC." },
+        { status: 502 }
+      );
     }
 
     const seen = new Set<string>();
@@ -98,10 +124,9 @@ export async function GET(req: NextRequest) {
           blockNumber: Number(log.blockNumber),
           logIndex: Number(log.logIndex),
           args: cleanArgs,
-          plaintextAmountLeaked: false,
         });
       } catch {
-        // Skip unrecognized non-CipherLend topics
+        // Ignore unrecognized non-CipherLend logs
       }
     }
 
@@ -109,6 +134,8 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       latestBlock: Number(latestBlock),
+      scannedRanges,
+      partial: hasMiddleGap || failedChunks > 0,
       events: decoded.slice(0, 60),
     });
   } catch (err) {

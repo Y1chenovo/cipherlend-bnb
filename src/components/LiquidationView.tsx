@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
+import { isAddress, zeroAddress, type Address } from "viem";
 import {
   ShieldCheck,
   ShieldAlert,
@@ -14,8 +15,7 @@ import {
 import type { Locale, PositionApiResponse, ProtocolApiResponse, WalletMode } from "@/lib/types";
 import { DICT } from "@/lib/i18n";
 import {
-  formatUnits6,
-  formatUsd6,
+  formatBalance,
   isPositionUnderwater,
   parseUnits6,
   shortAddress,
@@ -34,6 +34,25 @@ interface LiquidationViewProps {
   onRefreshAll: () => Promise<void>;
 }
 
+function unixSeconds() {
+  return Math.floor(Date.now() / 1000);
+}
+
+async function readTarget(address: Address, signal?: AbortSignal): Promise<PositionApiResponse> {
+  const response = await fetch(`/api/position?address=${address}`, { cache: "no-store", signal });
+  if (!response.ok) throw new Error("Vault lookup failed");
+  const target: PositionApiResponse = await response.json();
+  if (target.address.toLowerCase() !== address.toLowerCase()) throw new Error("Vault mismatch");
+  return target;
+}
+
+function currentHandle(check: PositionApiResponse["liquidationCheck"] | undefined, epoch: number | undefined, now: number) {
+  return check?.isActive && check.requestedAt > 0 && !check.executed && check.expiresAt >= now &&
+    check.oracleEpoch === epoch && check.underwaterHandle !== ZERO_HANDLE
+    ? check.underwaterHandle
+    : null;
+}
+
 export default function LiquidationView({
   locale,
   protocol,
@@ -46,8 +65,11 @@ export default function LiquidationView({
   const [stepBusy, setStepBusy] = useState<string | null>(null);
   const [targetInput, setTargetInput] = useState<string>("");
   const [maxRepayInput, setMaxRepayInput] = useState<string>("1000");
-  const [customCheck, setCustomCheck] = useState<PositionApiResponse["liquidationCheck"] | null>(null);
-  const [kmsProof, setKmsProof] = useState<{
+  const [customTarget, setCustomTarget] = useState<PositionApiResponse | null>(null);
+  const [lookupFailed, setLookupFailed] = useState(false);
+  const [now, setNow] = useState(unixSeconds);
+  const [proof, setProof] = useState<{
+    borrower: Address;
     handle: string;
     isUnderwater: boolean;
     decryptionProof: `0x${string}`;
@@ -55,59 +77,62 @@ export default function LiquidationView({
   } | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string; txHash?: string } | null>(null);
 
-  const [simPriceUsd, setSimPriceUsd] = useState<number>(450);
-  const [simCollatWbnb, setSimCollatWbnb] = useState<number>(2);
-  const [simDebtUsdc, setSimDebtUsdc] = useState<number>(800);
-
+  const zh = locale === "zh";
+  const demo = walletMode === "demo";
   const live = protocol?.liveState;
-  const liqThreshBps = BigInt(live?.liquidationThresholdBps || 8250);
-  const liqBonusBps = BigInt(live?.liquidationBonusBps || 500);
+  const manifest = protocol?.manifest;
+  const input = demo ? manifest?.demoParticipants.healthyVaultBorrower ?? "" : targetInput.trim();
+  const borrower = isAddress(input) && input !== zeroAddress ? input : null;
+  const candidate = demo ? position : customTarget;
+  const target = candidate?.address.toLowerCase() === borrower?.toLowerCase() ? candidate : null;
 
-  const defaultBorrower =
-    protocol?.manifest?.demoParticipants?.healthyVaultBorrower || position?.address || "";
-  const effectiveBorrower = (
-    walletMode === "metamask" && targetInput.trim().length === 42
-      ? targetInput.trim()
-      : position?.address || defaultBorrower
-  ) as `0x${string}` | "";
+  // A refresh from the app also reloads the selected third-party vault.
+  useEffect(() => {
+    if (demo || !borrower || !protocol?.deployed) return;
+    const controller = new AbortController();
+    setLookupFailed(false);
+    readTarget(borrower, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setCustomTarget(data);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setCustomTarget(null);
+        setLookupFailed(true);
+      });
+    return () => controller.abort();
+  }, [borrower, demo, protocol]);
 
-  const loadCustomTarget = async (addr: string) => {
-    if (!/^0x[0-9a-fA-F]{40}$/.test(addr)) return;
-    const res = await fetch(`/api/position?address=${addr}`, { cache: "no-store" });
-    if (res.ok) {
-      const data = (await res.json()) as PositionApiResponse;
-      setCustomCheck(data.liquidationCheck);
-    }
-  };
+  const check = target?.liquidationCheck;
+  const activeHandle = currentHandle(check, live?.oracleEpoch, now);
+  const kmsProof = proof && proof.borrower === borrower && proof.handle === activeHandle ? proof : null;
+  useEffect(() => {
+    setNow(unixSeconds());
+    const timer = window.setInterval(() => setNow(unixSeconds()), check?.isActive ? 1000 : 15_000);
+    return () => window.clearInterval(timer);
+  }, [check]);
 
-  const simMetrics = useMemo(() => {
-    const colRaw = BigInt(Math.round(simCollatWbnb * 1_000_000));
-    const debtRaw = BigInt(Math.round(simDebtUsdc * 1_000_000));
-    const priceRaw = BigInt(Math.round(simPriceUsd * 1_000_000));
-    const underwater = isPositionUnderwater(colRaw, debtRaw, priceRaw, liqThreshBps);
-    const liqMath = simulateLiquidationMath({
-      collateralRaw: colRaw,
-      debtRaw,
-      requestedRepayRaw: debtRaw,
-      priceUsd6: priceRaw,
-      liquidationBonusBps: liqBonusBps,
-    });
-    const collateralUsd6 = (colRaw * priceRaw) / 1_000_000n;
-    const ltvPct = collateralUsd6 > 0n ? Number((debtRaw * 10_000n) / collateralUsd6) / 100 : 0;
-    return { underwater, liqMath, collateralUsd6, ltvPct };
-  }, [simPriceUsd, simCollatWbnb, simDebtUsdc, liqThreshBps, liqBonusBps]);
-
-  const check =
-    walletMode === "metamask" && customCheck ? customCheck : position?.liquidationCheck;
-  const activeHandle =
-    check && check.underwaterHandle !== ZERO_HANDLE ? check.underwaterHandle : null;
+  const isSelf = borrower?.toLowerCase() === connectedAddress?.toLowerCase();
+  const exclusiveSeconds = check && activeHandle ? Math.max(0, check.requestedAt + 60 - now) : 0;
+  const waiting = exclusiveSeconds > 0 && check?.requester.toLowerCase() !== connectedAddress?.toLowerCase();
+  const oracleStale = live && now > live.lastOracleUpdate + live.maxOracleStaleness;
+  const writable = protocol?.deployed && live && !live.paused && !oracleStale &&
+    (demo ? protocol.demoConfigured : connectedAddress);
+  const canRequest = writable && target?.position.hasPosition &&
+    (!activeHandle || (exclusiveSeconds === 0 && check?.positionNonce !== target.position.positionNonce));
+  const maxRepayRaw = parseUnits6(maxRepayInput);
+  const approved = position?.address.toLowerCase() === connectedAddress?.toLowerCase() && position?.operators.cUsdcApproved;
+  const canExecute = writable && !demo && !isSelf && !waiting && approved && kmsProof?.isUnderwater &&
+    maxRepayRaw !== null && maxRepayRaw > 0n;
 
   const handleRequestCheck = async () => {
+    if (!canRequest || !borrower) return;
     setStepBusy("check");
     setFeedback(null);
-    setKmsProof(null);
+    setProof(null);
     try {
-      if (walletMode === "demo") {
+      let txHash: string;
+      if (demo) {
         const res = await fetch("/api/demo/action", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -115,232 +140,215 @@ export default function LiquidationView({
         });
         const data = await res.json();
         if (!res.ok || data.ok === false) throw new Error(data.error || "Check request failed");
-        setFeedback({
-          type: "ok",
-          text:
-            locale === "zh"
-              ? "已提交 1-Bit 偿付力判定，请稍候约 8 秒后点击第 2 步获取 KMS 证明。"
-              : "1-Bit solvency check submitted. Wait ~8s then click Step 2 to fetch the KMS proof.",
-          txHash: data.txHash,
-        });
+        txHash = data.txHash;
       } else {
-        if (!connectedAddress || !protocol?.addresses || !effectiveBorrower) {
-          throw new Error("Connect MetaMask and enter a valid vault address.");
-        }
-        const txHash = await walletSimpleWrite({
+        if (!connectedAddress || !protocol?.addresses) return;
+        txHash = await walletSimpleWrite({
           account: connectedAddress,
           cipherLend: protocol.addresses.cipherLend,
           functionName: "requestLiquidationCheck",
-          args: [effectiveBorrower],
+          args: [borrower],
         });
-        setFeedback({
-          type: "ok",
-          text: locale === "zh" ? "链上 1-Bit 判定交易已确认。" : "Solvency check confirmed on-chain.",
-          txHash,
-        });
-        await loadCustomTarget(effectiveBorrower);
+        setCustomTarget(null);
       }
+      setFeedback({
+        type: "ok",
+        text: zh ? "已提交判定，约 10 秒后可获取 KMS 证明。" : "Check submitted. Allow about 10 seconds for the KMS proof.",
+        txHash,
+      });
       await onRefreshAll();
     } catch (err) {
-      setFeedback({
-        type: "err",
-        text: err instanceof Error ? err.message : "Failed to run check",
-      });
+      setFeedback({ type: "err", text: err instanceof Error ? err.message : "Failed to run check" });
     } finally {
       setStepBusy(null);
     }
   };
 
   const handleFetchKmsProof = async () => {
-    if (!activeHandle || !effectiveBorrower) {
-      setFeedback({
-        type: "err",
-        text: locale === "zh" ? "请先执行第 1 步发起链上判定。" : "Run Step 1 first to generate a solvency check.",
-      });
-      return;
-    }
+    if (!activeHandle || !borrower) return;
     setStepBusy("kms");
     setFeedback(null);
+    setProof(null);
     try {
       const res = await fetch("/api/kms-public-decrypt", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ borrower: effectiveBorrower, handle: activeHandle }),
+        body: JSON.stringify({ borrower, handle: activeHandle }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "KMS proof fetch failed");
-      setKmsProof({
-        handle: data.handle,
-        isUnderwater: Boolean(data.isUnderwater),
+      if (data.borrower?.toLowerCase() !== borrower.toLowerCase() ||
+          data.handle !== activeHandle || typeof data.isUnderwater !== "boolean" ||
+          data.clearValue == null || !data.decryptionProof || activeHandle !== currentHandle(check, live?.oracleEpoch, unixSeconds())) {
+        throw new Error(zh ? "判定已变化，请刷新后重试。" : "Check changed. Refresh and retry.");
+      }
+      setProof({
+        borrower,
+        handle: activeHandle,
+        isUnderwater: data.isUnderwater,
         decryptionProof: data.decryptionProof,
         proofBytes: data.proofBytes,
       });
     } catch (err) {
-      setFeedback({
-        type: "err",
-        text: err instanceof Error ? err.message : "KMS verification failed",
-      });
+      setFeedback({ type: "err", text: err instanceof Error ? err.message : "KMS proof unavailable" });
     } finally {
       setStepBusy(null);
     }
   };
 
   const handleExecuteLiquidation = async () => {
-    if (!kmsProof?.isUnderwater || !connectedAddress || !protocol?.addresses || !effectiveBorrower) {
-      return;
-    }
-    if (effectiveBorrower.toLowerCase() === connectedAddress.toLowerCase()) {
-      setFeedback({
-        type: "err",
-        text:
-          locale === "zh"
-            ? "协议不支持自清算，请输入其他借款人金库地址。"
-            : "Self-liquidation is disabled. Enter another vault address.",
-      });
-      return;
-    }
-    const maxRepayRaw = parseUnits6(maxRepayInput);
-    if (!maxRepayRaw || maxRepayRaw <= 0n) {
-      setFeedback({ type: "err", text: "Enter a valid positive Max Repay cUSDC amount." });
-      return;
-    }
+    if (!canExecute || !borrower || !connectedAddress || !protocol?.addresses || !kmsProof || !maxRepayRaw) return;
     setStepBusy("exec");
     setFeedback(null);
     try {
+      // Another user may have consumed or replaced the check while the proof was displayed.
+      const fresh = await readTarget(borrower);
+      setCustomTarget(fresh);
+      if (currentHandle(fresh.liquidationCheck, live?.oracleEpoch, unixSeconds()) !== kmsProof.handle) {
+        setProof(null);
+        throw new Error(zh ? "判定已失效，请刷新并重新获取证明。" : "Check no longer active. Refresh and obtain a new proof.");
+      }
       const txHash = await walletExecuteLiquidation({
         account: connectedAddress,
         cipherLend: protocol.addresses.cipherLend,
-        borrower: effectiveBorrower,
+        borrower,
         maxRepayRaw,
         isUnderwaterCleartext: true,
         decryptionProof: kmsProof.decryptionProof,
       });
+      setProof(null);
+      setCustomTarget(null);
       setFeedback({
         type: "ok",
-        text: locale === "zh" ? "KMS 验签通过，加密清算已结算。" : "KMS signature verified and liquidation settled.",
+        text: zh ? "已提交清算交易，实际转账可能为零，请解密余额核对。" : "Liquidation submitted. Decrypt balances to confirm any transfer.",
         txHash,
       });
-      await loadCustomTarget(effectiveBorrower);
       await onRefreshAll();
     } catch (err) {
-      setFeedback({
-        type: "err",
-        text: err instanceof Error ? err.message : "Settlement failed",
-      });
+      setFeedback({ type: "err", text: err instanceof Error ? err.message : "Settlement failed" });
     } finally {
       setStepBusy(null);
     }
   };
 
-  const manifest = protocol?.manifest;
+  const targetHint = () => {
+    if (!demo && !borrower) return zh ? "请输入完整、有效的借款人地址。" : "Enter a valid borrower address.";
+    if (lookupFailed) return zh ? "无法读取目标金库，请刷新重试。" : "Vault lookup failed. Refresh to retry.";
+    if (!demo && !target) return zh ? "正在读取目标金库…" : "Loading vault…";
+    if (target && !target.position.hasPosition) return zh ? "该地址没有金库记录。" : "No vault record for this address.";
+    if (live?.paused) return zh ? "协议暂停，暂不可提交交易。" : "Transactions are paused.";
+    if (oracleStale) return zh ? "参考价已过期，暂不可提交交易。" : "The reference price is stale. Transactions are disabled.";
+    if (demo && !protocol?.demoConfigured) return zh ? "只能查看公开判定，无法发起新检查。" : "Public checks only. The demo cannot request a new check.";
+    if (demo) return zh
+      ? "体验模式可判定共享金库并读取证明。执行清算需用独立钱包。"
+      : "Check the shared vault and read its proof here. Execution requires a separate wallet.";
+    if (isSelf) return zh ? "可以查询自己的金库，不能自行清算。" : "You can check your own vault, but cannot liquidate it.";
+    if (!kmsProof?.isUnderwater) return null;
+    if (waiting) return zh ? `发起人独占期还剩 ${exclusiveSeconds} 秒。` : `Requester priority ends in ${exclusiveSeconds}s.`;
+    if (!approved) return zh ? "执行前请在金库中为 cUSDC 授权。" : "Approve cUSDC in the vault before execution.";
+    if (!maxRepayRaw) return zh ? "代偿上限应为正数，最多 6 位小数。" : "Enter a positive cap with up to six decimals.";
+    return null;
+  };
+
+  const statusLabel = check?.executed
+    ? (zh ? "已执行" : "Executed")
+    : activeHandle
+      ? (zh ? "有效" : "Active")
+      : check?.requestedAt
+        ? (zh ? "已失效" : "Inactive")
+        : (zh ? "暂无判定" : "No check");
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-        {/* Left: 1-Bit Solvency Engine */}
-        <div className="xl:col-span-6 surface-card p-5 flex flex-col justify-between">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-stretch">
+        <div className="min-w-0 surface-card p-4 sm:p-5 flex flex-col justify-between">
           <div>
             <div className="pb-4 border-b border-[var(--border-subtle)]">
               <h2 className="text-sm font-semibold flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-[var(--accent-emerald)]" />
-                {t.liquidation.engineTitle}
+                {zh ? "清算资格判定" : "Liquidation eligibility"}
               </h2>
-              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                {t.liquidation.engineSub}
+              <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                {zh ? "每次判定公开 1 位结果，表示检查时是否超过清算线。" : "Each check reveals one bit indicating whether the vault exceeded its liquidation threshold at that time."}
               </p>
             </div>
 
-            {walletMode === "metamask" && (
-              <div className="mt-4 grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
+            {!demo && (
+              <div className="mt-4 grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs">
                 <div className="sm:col-span-8">
-                  <label className="text-[11px] text-[var(--text-muted)] block mb-1">
+                  <label htmlFor="liquidation-target" className="text-[var(--text-secondary)] block mb-1">
                     {t.liquidation.targetVault}
                   </label>
                   <input
+                    id="liquidation-target"
                     type="text"
                     value={targetInput}
+                    disabled={stepBusy !== null}
+                    aria-invalid={Boolean(input && !borrower)}
                     onChange={(e) => {
-                      setTargetInput(e.target.value);
-                      if (/^0x[0-9a-fA-F]{40}$/.test(e.target.value.trim())) {
-                        loadCustomTarget(e.target.value.trim());
+                      if (e.target.value.trim() !== input) {
+                        setCustomTarget(null);
+                        setLookupFailed(false);
+                        setProof(null);
+                        setFeedback(null);
                       }
+                      setTargetInput(e.target.value);
                     }}
-                    placeholder={defaultBorrower || "0x..."}
-                    className="input-field w-full px-3 py-2 font-mono-num text-xs"
+                    placeholder="0x…"
+                    className="input-field w-full min-h-11 px-3 py-2 font-mono-num text-base sm:text-xs"
                   />
                 </div>
                 <div className="sm:col-span-4">
-                  <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                    {locale === "zh" ? "代偿上限 (cUSDC)" : "Max Repay (cUSDC)"}
+                  <label htmlFor="max-repay" className="text-[var(--text-secondary)] block mb-1">
+                    {zh ? "代偿上限 (cUSDC)" : "Max repay (cUSDC)"}
                   </label>
                   <input
+                    id="max-repay"
                     type="text"
                     inputMode="decimal"
                     value={maxRepayInput}
+                    disabled={stepBusy !== null}
+                    aria-invalid={!maxRepayRaw}
                     onChange={(e) => setMaxRepayInput(e.target.value)}
-                    className="input-field w-full px-3 py-2 font-mono-num text-xs"
+                    className="input-field w-full min-h-11 px-3 py-2 font-mono-num text-base sm:text-xs"
                   />
                 </div>
               </div>
             )}
 
-            <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
-              <div className="surface-elevated p-3.5">
-                <div className="text-[11px] text-[var(--text-muted)]">{t.liquidation.targetVault}</div>
-                <div className="mt-1 font-mono-num text-[var(--text-primary)]">
-                  {effectiveBorrower ? shortAddress(effectiveBorrower, 8, 6) : "—"}
-                </div>
-              </div>
-              <div className="surface-elevated p-3.5">
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  {check && check.requestedAt > 0
-                    ? locale === "zh"
-                      ? "判定绑定上下文"
-                      : "Bound Context"
-                    : locale === "zh"
-                    ? "当前金库状态"
-                    : "Current Context"}
-                </div>
-                <div className="mt-1 font-mono-num text-[var(--text-primary)]">
-                  {check && check.requestedAt > 0
-                    ? `Nonce #${check.positionNonce} · Epoch #${check.oracleEpoch}`
-                    : `Nonce #${position?.position.positionNonce ?? 0} · Epoch #${live?.oracleEpoch ?? 0}`}
-                </div>
-              </div>
-              <div className="col-span-2 surface-elevated p-3.5 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[11px] text-[var(--text-muted)]">
-                    {locale === "zh" ? "最新 1-Bit 加密判定凭证" : "Latest 1-Bit Predicate Handle"}
-                  </div>
-                  <div className="mt-1 font-mono-num text-xs truncate">
-                    {activeHandle
-                      ? shortHandle(activeHandle)
-                      : locale === "zh"
-                      ? "尚未发起判定"
-                      : "No active check yet"}
-                  </div>
-                </div>
-                <span
-                  className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full shrink-0 ${
-                    check?.isActive
-                      ? "bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]"
-                      : "bg-[var(--bg-canvas)] text-[var(--text-muted)]"
-                  }`}
-                >
-                  {check?.executed
-                    ? locale === "zh"
-                      ? "已结算"
-                      : "Settled"
-                    : check?.isActive
-                    ? locale === "zh"
-                      ? "有效中 (15m)"
-                      : "Active (15m)"
-                    : locale === "zh"
-                    ? "待发起"
-                    : "Ready"}
+            <div className="mt-4 surface-elevated px-3.5 text-xs divide-y divide-[var(--border-subtle)]">
+              <div className="py-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[var(--text-secondary)]">{t.liquidation.targetVault}</span>
+                <span className="font-mono-num" title={borrower ?? undefined}>
+                  {borrower ? shortAddress(borrower, 8, 6) : "—"}
                 </span>
               </div>
+              <div className="py-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[var(--text-secondary)]">
+                  {check?.requestedAt ? (zh ? "判定时的状态" : "At time of check") : (zh ? "当前状态" : "Current state")}
+                </span>
+                <span className="font-mono-num">
+                  {check?.requestedAt
+                    ? `Nonce #${check.positionNonce} · Epoch #${check.oracleEpoch}`
+                    : target && live ? `Nonce #${target.position.positionNonce} · Epoch #${live.oracleEpoch}` : "—"}
+                </span>
+              </div>
+              <div className="py-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[var(--text-secondary)]">{zh ? "有效判定句柄" : "Active check handle"}</div>
+                  <div className="mt-1 font-mono-num text-xs truncate">{activeHandle ? shortHandle(activeHandle) : "—"}</div>
+                </div>
+                <span className={`text-[11px] font-medium px-2.5 py-1 rounded-full ${
+                  activeHandle
+                    ? "bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]"
+                    : "bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
+                }`}>{statusLabel}</span>
+              </div>
             </div>
+
+            <p role="status" className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)] empty:hidden">
+              {targetHint()}
+            </p>
 
             {kmsProof && (
               <div
@@ -358,19 +366,19 @@ export default function LiquidationView({
                   )}
                   <span>
                     {kmsProof.isUnderwater
-                      ? t.liquidation.underwaterResult
-                      : t.liquidation.safeResult}
+                      ? zh ? "判定时已超过清算线，执行时将再次检查。" : "Above threshold at check time. The contract checks again at execution."
+                      : zh ? "判定时未超过清算线。" : "Within the threshold at check time."}
                   </span>
                 </div>
-                <div className="font-mono-num text-[11px] text-[var(--text-secondary)]">
-                  KMS Signature Proof: {kmsProof.proofBytes} B · {shortAddress(kmsProof.decryptionProof, 12, 8)}
+                <div className="font-mono-num text-[11px] text-[var(--text-secondary)] break-words">
+                  {zh ? "KMS 证明" : "KMS proof"} · {kmsProof.proofBytes} B · {shortAddress(kmsProof.decryptionProof, 12, 8)}
                 </div>
               </div>
             )}
 
             {feedback && (
               <div
-                className={`mt-4 p-3 rounded-xl border text-xs flex flex-col gap-1 ${
+                role="status" className={`mt-4 p-3 rounded-xl border text-xs flex flex-col gap-1 [overflow-wrap:anywhere] ${
                   feedback.type === "ok"
                     ? "bg-[var(--accent-emerald-soft)] border-[var(--accent-emerald)]/35"
                     : "bg-[var(--accent-danger-soft)] border-[var(--accent-danger)]/35"
@@ -395,9 +403,9 @@ export default function LiquidationView({
           <div className="mt-5 pt-4 border-t border-[var(--border-subtle)] space-y-2.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
-                disabled={stepBusy !== null || !protocol?.deployed || Boolean(check?.isActive)}
+                disabled={stepBusy !== null || !canRequest}
                 onClick={handleRequestCheck}
-                className="py-2.5 px-3.5 rounded-xl text-xs font-semibold bg-[var(--accent-indigo)] text-white hover:opacity-95 disabled:opacity-40 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                className="min-h-11 py-2.5 px-3.5 rounded-xl text-xs font-semibold bg-[var(--accent-indigo)] text-white hover:opacity-95 disabled:opacity-40 transition flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {stepBusy === "check" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {t.liquidation.step1}
@@ -406,241 +414,223 @@ export default function LiquidationView({
               <button
                 disabled={stepBusy !== null || !activeHandle}
                 onClick={handleFetchKmsProof}
-                className="py-2.5 px-3.5 rounded-xl text-xs font-semibold bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent-emerald)] disabled:opacity-40 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                className="min-h-11 py-2.5 px-3.5 rounded-xl text-xs font-semibold bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent-emerald)] disabled:opacity-40 transition flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {stepBusy === "kms" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {t.liquidation.step2}
               </button>
             </div>
 
-            <button
-              disabled={stepBusy !== null || !kmsProof?.isUnderwater || walletMode !== "metamask"}
-              onClick={handleExecuteLiquidation}
-              className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold bg-[var(--accent-danger)] text-white hover:opacity-95 disabled:opacity-35 transition flex items-center justify-center gap-2 cursor-pointer"
-            >
-              {stepBusy === "exec" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <Lock className="w-3.5 h-3.5" />
-              {t.liquidation.step3}
-            </button>
+            {!demo && kmsProof?.isUnderwater && (
+              <p className="text-xs leading-relaxed text-[var(--accent-gold)]">
+                {zh ? "极小额清算可能因取整而支付债务却收不到抵押品。" : "Very small repayments can round down to zero collateral received."}
+              </p>
+            )}
+            {!demo && (
+              <button
+                disabled={stepBusy !== null || !canExecute}
+                onClick={handleExecuteLiquidation}
+                className="w-full min-h-11 py-2.5 px-4 rounded-xl text-xs font-semibold bg-[var(--accent-danger)] text-white hover:opacity-95 disabled:opacity-40 transition flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {stepBusy === "exec" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <Lock className="w-3.5 h-3.5" />
+                {t.liquidation.step3}
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Right: Verified Live Settlement Record */}
-        <div className="xl:col-span-6 surface-card p-5 flex flex-col justify-between">
+        <div className="surface-card min-w-0 p-4 sm:p-5 flex flex-col justify-between">
           <div>
-            <div className="pb-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[var(--accent-emerald)]" />
-                  {t.liquidation.verifiedFlowTitle}
-                </h2>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  {t.liquidation.verifiedFlowSub}
-                </p>
-              </div>
-              <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] shrink-0">
-                {locale === "zh" ? "链上已验证" : "Verified Live"}
-              </span>
+            <div className="pb-4 border-b border-[var(--border-subtle)]">
+              <h2 className="text-sm font-semibold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[var(--accent-emerald)]" />
+                {zh ? "测试网清算记录" : "Testnet liquidation history"}
+              </h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                {zh ? "来自部署清单的历史示例，点击交易哈希可查看回执。" : "Historical example from the deployment manifest. Open a transaction to view its receipt."}
+              </p>
             </div>
-
             {manifest ? (
-              <div className="mt-4 space-y-2.5 text-xs">
+              <ol className="mt-4 space-y-2.5 text-xs">
                 {[
                   {
                     step: "01",
-                    title: locale === "zh" ? "市场价格回调（$600 → $450）" : "Market Drawdown ($600 → $450)",
-                    desc: locale === "zh" ? "测试金库质押率升至 88.9%，触及 82.5% 清算线" : "Vault LTV rises to 88.9%, crossing 82.5% threshold",
+                    title: zh ? "测试调价 · $600 → $450" : "Test price change · $600 → $450",
+                    desc: zh ? "示例仓位的贷款价值比升至 88.9%" : "The example vault reaches 88.9% LTV",
                     tx: manifest.transactions.priceShockTo450,
                   },
                   {
                     step: "02",
-                    title: locale === "zh" ? "链上 1-Bit 偿付力判定" : "On-Chain 1-Bit Solvency Check",
-                    desc: locale === "zh" ? "仅公开是否穿仓，不披露抵押与债务规模" : "Exposes only underwater boolean — zero balance leak",
+                    title: zh ? "请求判定" : "Check requested",
+                    desc: zh ? "公开是否超过清算线" : "Public yes/no result for the threshold check",
                     tx: manifest.transactions.requestLiquidationCheck,
                   },
                   {
                     step: "03",
-                    title: locale === "zh" ? "Zama KMS 门限验签与密文清算" : "KMS Signature Verification & Settlement",
-                    desc: `KMS Proof ${manifest.verifiedLiveResults.liquidationKmsProofBytes} B · ${locale === "zh" ? "同态复检后按 5% 激励扣押" : "Re-checked on-chain with 5% bonus"}`,
+                    title: zh ? "提交 KMS 证明并执行清算" : "Liquidation with a KMS proof",
+                    desc: zh ? `清单记录的证明长度为 ${manifest.verifiedLiveResults.liquidationKmsProofBytes} 字节` : `Recorded proof length · ${manifest.verifiedLiveResults.liquidationKmsProofBytes} bytes`,
                     tx: manifest.transactions.executeLiquidation,
                   },
                   {
                     step: "04",
-                    title: locale === "zh" ? "参考价回归常态（$450 → $600）" : "Reference Feed Restored ($450 → $600)",
-                    desc: locale === "zh" ? "体验金库维持 50% 健康质押率" : "Sandbox vault stays healthy at 50% LTV",
+                    title: zh ? "恢复参考价 · $450 → $600" : "Price restored · $450 → $600",
+                    desc: zh ? "测试网部署演示结束" : "End of the deployment demo",
                     tx: manifest.transactions.restorePriceTo600,
                   },
                 ].map((item) => (
-                  <div
-                    key={item.step}
-                    className="surface-elevated p-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-canvas)] text-[var(--accent-emerald)] shrink-0">
-                        {item.step}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="font-medium text-[var(--text-primary)]">{item.title}</div>
-                        <div className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                          {item.desc}
-                        </div>
-                      </div>
+                  <li key={item.step} className="surface-elevated p-3 grid grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-1">
+                    <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-canvas)] text-[var(--accent-emerald)]">
+                      {item.step}
+                    </span>
+                    <div>
+                      <div className="font-medium">{item.title}</div>
+                      <div className="text-[var(--text-secondary)] mt-1 leading-relaxed">{item.desc}</div>
                     </div>
                     {item.tx && (
                       <a
                         href={txUrl(item.tx)}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-mono-num text-[11px] text-[var(--accent-emerald)] hover:underline shrink-0"
+                        className="col-start-2 sm:col-start-3 justify-self-start inline-flex items-center gap-1 font-mono-num text-xs text-[var(--accent-emerald)] hover:underline min-h-8"
                       >
                         {shortAddress(item.tx, 6, 4)}
                         <ExternalLink className="w-3 h-3" />
                       </a>
                     )}
-                  </div>
+                  </li>
                 ))}
-              </div>
+              </ol>
             ) : (
               <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-                {t.common.notDeployed}
+                {zh ? "暂无部署清单" : "No deployment manifest available"}
               </div>
             )}
           </div>
-
-          <div className="mt-4 pt-3 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
-            {locale === "zh"
-              ? "抗 DoS 保护：执行结算时在密文内二次复检偿付力 —— 真实补仓可安全保护金库，恶意 0 金额垃圾交易无法阻断清算；前 60 秒由发起者独占。"
-              : "DoS-Resistant Execution: Re-verifies solvency homomorphically at settlement — real top-ups protect the vault while zero-value spam cannot stall liquidation; 60s requester exclusivity blocks front-running."}
+          <div className="mt-4 pt-3 border-t border-[var(--border-subtle)] text-xs leading-relaxed text-[var(--text-secondary)]">
+            {zh
+              ? "判定最多有效 15 分钟，前 60 秒仅发起人可执行。合约会复查仓位，交易成功也可能按零金额结算。"
+              : "Checks last up to 15 minutes. Only the requester can execute in the first 60 seconds. Rechecking the vault can result in a zero transfer even when the transaction succeeds."}
           </div>
         </div>
       </div>
+      <LiquidationSimulator locale={locale} protocol={protocol} />
+    </div>
+  );
+}
 
-      {/* Bottom Interactive Price Shock Simulator */}
-      <div className="surface-card p-5">
-        <div className="pb-4 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold flex items-center gap-2">
-              <SlidersHorizontal className="w-4 h-4 text-[var(--accent-gold)]" />
-              {t.liquidation.simTitle}
-            </h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              {t.liquidation.simSub}
-            </p>
-          </div>
-          <span
-            className={`text-xs font-medium px-2.5 py-1 rounded-full ${
-              simMetrics.underwater
-                ? "bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]"
-                : "bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]"
-            }`}
-          >
-            {simMetrics.underwater
-              ? locale === "zh"
-                ? "判定结果：已穿仓（可清算）"
-                : "Status: Underwater (Eligible)"
-              : locale === "zh"
-              ? "判定结果：健康（不可清算）"
-              : "Status: Healthy (Protected)"}
-          </span>
+function LiquidationSimulator({ locale, protocol }: Pick<LiquidationViewProps, "locale" | "protocol">) {
+  const zh = locale === "zh";
+  const [price, setPrice] = useState(450);
+  const [collateral, setCollateral] = useState("2");
+  const [debt, setDebt] = useState("800");
+  const config = protocol?.liveState ?? protocol?.manifest?.riskConfig;
+  const threshold = config?.liquidationThresholdBps ?? 8250;
+  const bonus = config?.liquidationBonusBps ?? 500;
+  const priceRaw = BigInt(price) * 1_000_000n;
+  const colRaw = parseUnits6(collateral);
+  const debtRaw = parseUnits6(debt);
+  const valid = colRaw !== null && colRaw > 0n && debtRaw !== null;
+  const eligible = valid && isPositionUnderwater(colRaw, debtRaw, priceRaw, BigInt(threshold));
+  const estimate = valid ? simulateLiquidationMath({
+    collateralRaw: colRaw,
+    debtRaw,
+    requestedRepayRaw: debtRaw,
+    priceUsd6: priceRaw,
+    liquidationBonusBps: BigInt(bonus),
+  }) : null;
+  const ltv = valid ? Number(debtRaw * 10_000_000_000n / (colRaw * priceRaw)) / 100 : null;
+  const fields = [
+    { id: "sim-collateral", label: zh ? "抵押数量" : "Collateral", unit: "cWBNB", value: collateral, set: setCollateral, invalid: !colRaw },
+    { id: "sim-debt", label: zh ? "债务" : "Debt", unit: "cUSDC", value: debt, set: setDebt, invalid: debtRaw === null },
+  ];
+  const results = [
+    { label: zh ? "贷款价值比" : "LTV", value: ltv === null ? "—" : `${ltv.toFixed(2)}%`, note: zh ? `清算线 ${threshold / 100}%` : `Threshold ${threshold / 100}%` },
+    { label: zh ? "抵押品可覆盖上限" : "Coverable cap", value: estimate ? "$" + formatBalance(estimate.maxCoverableRaw) : "—", note: "cUSDC" },
+    { label: zh ? "预计代偿" : "Est. repayment", value: estimate ? formatBalance(eligible ? estimate.actualRepaidRaw : 0n) : "—", note: "cUSDC" },
+    { label: zh ? "预计扣押" : "Est. seizure", value: estimate ? formatBalance(eligible ? estimate.seizedCollateralRaw : 0n) : "—", note: `cWBNB (+${bonus / 100}%)` },
+  ];
+
+  return (
+    <div className="surface-card min-w-0 p-4 sm:p-5">
+      <div className="pb-4 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex-1 min-w-[min(16rem,100%)]">
+          <h2 className="text-sm font-semibold flex items-center gap-2">
+            <SlidersHorizontal className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+            {DICT[locale].liquidation.simTitle}
+          </h2>
+          <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+            {zh
+              ? "仅在本地估算，假定清算人资金充足并尝试全额代偿。"
+              : "Local estimate assuming a fully funded liquidator requests full repayment."}
+            {!protocol?.liveState && (zh ? " 使用示例风险参数。" : " Using example risk parameters.")}
+          </p>
         </div>
+        <span role="status" className={`text-xs font-medium px-2.5 py-1 rounded-full ${
+          !valid || eligible
+            ? "bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]"
+            : "bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]"
+        }`}>
+          {!valid ? (zh ? "检查输入金额" : "Check amounts")
+            : eligible ? (zh ? "模拟结果 · 超过清算线" : "Simulated · Above threshold")
+            : (zh ? "模拟结果 · 未超过清算线" : "Simulated · Within threshold")}
+        </span>
+      </div>
 
-        <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
-          <div className="lg:col-span-5 space-y-4 text-xs">
-            <div>
-              <div className="flex justify-between mb-1.5">
-                <span className="text-[var(--text-secondary)]">
-                  {locale === "zh" ? "模拟 WBNB 市场价格" : "Simulated WBNB Price"}
-                </span>
-                <span className="font-mono-num font-semibold text-[var(--accent-gold)]">
-                  ${simPriceUsd.toFixed(0)}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={200}
-                max={900}
-                step={10}
-                value={simPriceUsd}
-                onChange={(e) => setSimPriceUsd(Number(e.target.value))}
-                className="w-full accent-amber-400 cursor-pointer"
-              />
+      {eligible && estimate?.blockedByRoundingGuard && (
+        <p role="status" className="notice mt-4">
+          {zh
+            ? "尾差防亏损保护已触发：剩余抵押品向下取整后价值低于代偿本金，链上将静默按 0 结算（清算人不会亏损）。"
+            : "Rounding non-loss guard active: remaining dust collateral rounds below principal value, so on-chain settlement resolves to 0."}
+        </p>
+      )}
+      <div className="mt-4 grid grid-cols-1 xl:grid-cols-12 gap-5 items-center">
+        <div className="xl:col-span-5 space-y-3 text-xs">
+          <div>
+            <div className="flex justify-between mb-1.5">
+              <label htmlFor="sim-price" className="text-[var(--text-secondary)]">
+                {zh ? "模拟 WBNB 参考价" : "Simulated WBNB price"}
+              </label>
+              <span className="font-mono-num font-semibold text-[var(--accent-gold)]">${price}</span>
             </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                  {locale === "zh" ? "抵押数量 (cWBNB)" : "Collateral (cWBNB)"}
+            <input
+              id="sim-price"
+              type="range"
+              min={200}
+              max={900}
+              step={10}
+              value={price}
+              onChange={(e) => setPrice(Number(e.target.value))}
+              className="w-full h-7 accent-amber-400 cursor-pointer"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            {fields.map((field) => (
+              <div key={field.id}>
+                <label htmlFor={field.id} className="text-[var(--text-secondary)] block mb-1">
+                  {field.label} ({field.unit})
                 </label>
                 <input
-                  type="number"
-                  min={0.1}
-                  step={0.5}
-                  value={simCollatWbnb}
-                  onChange={(e) => setSimCollatWbnb(Math.max(0.1, Number(e.target.value) || 0.1))}
-                  className="input-field w-full px-3 py-2 font-mono-num text-xs"
+                  id={field.id}
+                  type="text"
+                  inputMode="decimal"
+                  aria-invalid={field.invalid}
+                  value={field.value}
+                  onChange={(e) => field.set(e.target.value)}
+                  className="input-field w-full min-h-11 px-3 py-2 font-mono-num text-base sm:text-xs"
                 />
               </div>
-              <div>
-                <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                  {locale === "zh" ? "借贷债务 (cUSDC)" : "Debt (cUSDC)"}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  step={50}
-                  value={simDebtUsdc}
-                  onChange={(e) => setSimDebtUsdc(Math.max(0, Number(e.target.value) || 0))}
-                  className="input-field w-full px-3 py-2 font-mono-num text-xs"
-                />
-              </div>
-            </div>
+            ))}
           </div>
-
-          <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="surface-elevated p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">
-                {locale === "zh" ? "实时质押率" : "Effective LTV"}
-              </div>
-              <div className="mt-1 text-base font-semibold font-mono-num">
-                {simMetrics.ltvPct.toFixed(2)}%
-              </div>
-              <div className="text-[10px] text-[var(--text-muted)]">
-                {formatUsd6(simMetrics.collateralUsd6, 0)}
-              </div>
+        </div>
+        <div className="xl:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {results.map((result) => (
+            <div key={result.label} className="surface-elevated p-3 [overflow-wrap:anywhere]">
+              <div className="text-xs text-[var(--text-secondary)]">{result.label}</div>
+              <div className="my-1 text-base font-semibold font-mono-num">{result.value}</div>
+              <div className="text-[11px] text-[var(--text-muted)]">{result.note}</div>
             </div>
-
-            <div className="surface-elevated p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">
-                {locale === "zh" ? "可覆盖偿还上限" : "Coverable Cap"}
-              </div>
-              <div className="mt-1 text-base font-semibold font-mono-num">
-                {formatUsd6(simMetrics.liqMath.maxCoverableRaw, 2)}
-              </div>
-              <div className="text-[10px] text-[var(--text-muted)]">
-                {locale === "zh" ? "防清算人坏账亏损" : "Bad-debt cap"}
-              </div>
-            </div>
-
-            <div className="surface-elevated p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">
-                {locale === "zh" ? "实际代偿 cUSDC" : "Actual Repaid"}
-              </div>
-              <div className="mt-1 text-base font-semibold font-mono-num text-[var(--accent-emerald)]">
-                {simMetrics.underwater ? formatUnits6(simMetrics.liqMath.actualRepaidRaw, 2) : "0.00"}
-              </div>
-              <div className="text-[10px] text-[var(--text-muted)]">cUSDC</div>
-            </div>
-
-            <div className="surface-elevated p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">
-                {locale === "zh" ? "清算扣押 (+5%)" : "Seized (+5%)"}
-              </div>
-              <div className="mt-1 text-base font-semibold font-mono-num text-[var(--accent-gold)]">
-                {simMetrics.underwater ? formatUnits6(simMetrics.liqMath.seizedCollateralRaw, 4) : "0.0000"}
-              </div>
-              <div className="text-[10px] text-[var(--text-muted)]">cWBNB</div>
-            </div>
-          </div>
+          ))}
         </div>
       </div>
     </div>

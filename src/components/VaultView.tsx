@@ -22,14 +22,14 @@ import type {
 import { DICT } from "@/lib/i18n";
 import {
   computeRiskSummary,
-  formatUnits6,
+  exceedsVaultLimit,
+  formatBalance,
   formatUsd6,
   parseUnits6,
   shortAddress,
 } from "@/lib/math";
 import { txUrl } from "@/lib/explorer";
 import {
-  walletDecryptHandles,
   walletExecuteEncryptedAction,
   walletMintAndWrap,
 } from "@/lib/browser-zama";
@@ -42,7 +42,10 @@ interface VaultViewProps {
   walletMode: WalletMode;
   connectedAddress: `0x${string}` | null;
   decrypted: DecryptedVaultState | null;
-  onSetDecrypted: (v: DecryptedVaultState | null) => void;
+  onReveal: (role: "borrower" | "auditor") => Promise<void>;
+  decryptBusy: "borrower" | "auditor" | null;
+  stale: boolean;
+  refreshing: boolean;
   onRefreshAll: () => Promise<void>;
 }
 
@@ -55,18 +58,17 @@ export default function VaultView({
   walletMode,
   connectedAddress,
   decrypted,
-  onSetDecrypted,
+  onReveal, decryptBusy, stale, refreshing,
   onRefreshAll,
 }: VaultViewProps) {
   const t = DICT[locale];
   const [actionTab, setActionTab] = useState<ActionTab>("borrow");
   const [amountInput, setAmountInput] = useState<string>("250");
   const [busy, setBusy] = useState(false);
-  const [decryptBusy, setDecryptBusy] = useState<"borrower" | "auditor" | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string; txHash?: string } | null>(null);
 
   const live = protocol?.liveState;
-  const priceUsd6 = BigInt(live?.collateralPriceUsd6 || "600000000");
+  const priceUsd6 = BigInt(live?.collateralPriceUsd6 ?? 0);
   const maxLtvBps = live?.maxLtvBps || 7500;
   const liqThreshBps = live?.liquidationThresholdBps || 8250;
 
@@ -104,66 +106,18 @@ export default function VaultView({
     });
   }, [decrypted, parsedRaw, actionTab, priceUsd6, maxLtvBps, liqThreshBps]);
 
-  const willTriggerBranchlessZero = useMemo(() => {
-    if (!decrypted || !parsedRaw || !projectedRisk) return false;
-    if (actionTab === "borrow") return projectedRisk.ltvBps > maxLtvBps;
-    if (actionTab === "withdrawCollateral") {
-      return parsedRaw > decrypted.collateralRaw || projectedRisk.ltvBps > maxLtvBps;
-    }
-    return false;
-  }, [decrypted, parsedRaw, projectedRisk, actionTab, maxLtvBps]);
-
-  const handleDecrypt = async (role: "borrower" | "auditor") => {
-    setDecryptBusy(role);
-    setStatusMsg(null);
-    try {
-      if (walletMode === "demo") {
-        const res = await fetch("/api/demo/decrypt", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ role }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Decryption failed");
-        onSetDecrypted({
-          collateralRaw: BigInt(data.decrypted.collateralRaw),
-          debtRaw: BigInt(data.decrypted.debtRaw),
-          walletCWbnbRaw:
-            data.decrypted.walletCWbnbRaw !== null ? BigInt(data.decrypted.walletCWbnbRaw) : null,
-          walletCUsdcRaw:
-            data.decrypted.walletCUsdcRaw !== null ? BigInt(data.decrypted.walletCUsdcRaw) : null,
-          role,
-          decryptedAt: Date.now(),
-        });
-      } else {
-        if (!connectedAddress || !protocol?.addresses || !position) {
-          throw new Error("Connect MetaMask on BNB Testnet first.");
-        }
-        const items: Array<{ encryptedValue: `0x${string}`; contractAddress: `0x${string}` }> = [
-          { encryptedValue: position.position.collateralHandle, contractAddress: protocol.addresses.cipherLend },
-          { encryptedValue: position.position.debtHandle, contractAddress: protocol.addresses.cipherLend },
-          { encryptedValue: position.walletBalances.cWbnbHandle, contractAddress: protocol.addresses.confidentialWbnb },
-          { encryptedValue: position.walletBalances.cUsdcHandle, contractAddress: protocol.addresses.officialCUsdcMock },
-        ];
-        const out = await walletDecryptHandles({ account: connectedAddress, items });
-        onSetDecrypted({
-          collateralRaw: out[position.position.collateralHandle] ?? 0n,
-          debtRaw: out[position.position.debtHandle] ?? 0n,
-          walletCWbnbRaw: out[position.walletBalances.cWbnbHandle] ?? 0n,
-          walletCUsdcRaw: out[position.walletBalances.cUsdcHandle] ?? 0n,
-          role: "borrower",
-          decryptedAt: Date.now(),
-        });
-      }
-    } catch (err) {
-      setStatusMsg({
-        type: "err",
-        text: err instanceof Error ? err.message : "Decryption failed",
-      });
-    } finally {
-      setDecryptBusy(null);
-    }
-  };
+  const willTriggerBranchlessZero = !!decrypted && !!parsedRaw && exceedsVaultLimit(
+    actionTab, parsedRaw, decrypted.collateralRaw, decrypted.debtRaw, priceUsd6, maxLtvBps
+  );
+  const readOnly = walletMode === "demo" && !protocol?.demoConfigured;
+  const missingOperator = !!position && (
+    (actionTab === "depositCollateral" && !position.operators.cWbnbApproved) ||
+    (actionTab === "repay" && !position.operators.cUsdcApproved)
+  );
+  const blocked = missingOperator || (live?.paused && actionTab !== "repay") ||
+    (stale && (actionTab === "borrow" || actionTab === "withdrawCollateral"));
+  const invalidAmount = !parsedRaw || (walletMode === "demo" && parsedRaw >
+    (actionTab === "borrow" || actionTab === "repay" ? 10_000_000_000n : 10_000_000n));
 
   const handleSubmitAction = async () => {
     if (!parsedRaw || parsedRaw <= 0n) {
@@ -183,13 +137,9 @@ export default function VaultView({
         if (!res.ok || data.ok === false) throw new Error(data.error || "Transaction failed");
         setStatusMsg({
           type: "ok",
-          text: willTriggerBranchlessZero
-            ? locale === "zh"
-              ? "交易已确认。因超出 75% 上限，协议已静默按密文 0 结算以防止探测，可重新解密核验。"
-              : "Transaction confirmed. Over-limit request silently settled as encrypted 0 to block balance probing."
-            : locale === "zh"
-            ? "加密交易已在 BNB 测试网确认，点击右侧可刷新最新解密余额。"
-            : "Confidential transaction confirmed on BNB Testnet. Refresh decryption to inspect updated balances.",
+          text: locale === "zh"
+            ? "交易已确认，请重新解密核对实际结算数量。"
+            : "Transaction confirmed. Reveal your position again to verify the amount settled.",
           txHash: data.txHash,
         });
       } else {
@@ -204,7 +154,7 @@ export default function VaultView({
         });
         setStatusMsg({
           type: "ok",
-          text: locale === "zh" ? "钱包加密交易已在 BNB 测试网确认。" : "Encrypted transaction confirmed on BNB Testnet.",
+          text: locale === "zh" ? "交易已确认，请重新解密核对实际结算数量。" : "Transaction confirmed. Reveal again to verify the amount settled.",
           txHash,
         });
       }
@@ -324,11 +274,11 @@ export default function VaultView({
       </div>
 
       {/* Main 2-Column Matched-Height Desk */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left: Vault Action Desk */}
-        <div className="xl:col-span-6 surface-card p-5 flex flex-col justify-between">
+        <div className="lg:col-span-6 surface-card p-5 flex flex-col justify-between">
           <div>
-            <div className="grid grid-cols-3 sm:grid-cols-5 gap-1 p-1 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1 p-1 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)]">
               {(
                 [
                   ["depositCollateral", t.vault.deposit],
@@ -348,7 +298,7 @@ export default function VaultView({
                     else if (key === "borrow") setAmountInput("250");
                     else if (key === "repay") setAmountInput("250");
                   }}
-                  className={`px-2 py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
+                  className={`last:col-span-2 sm:last:col-span-1 px-1 py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
                     actionTab === key
                       ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm border border-[var(--border-strong)]"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -413,18 +363,18 @@ export default function VaultView({
               <div className="mt-5 space-y-4">
                 <div>
                   <div className="flex items-center justify-between text-xs mb-2">
-                    <label className="font-medium text-[var(--text-secondary)]">
+                    <label htmlFor="vault-amount" className="font-medium text-[var(--text-secondary)]">
                       {t.vault.amountLabel}
                     </label>
                     <span className="text-[11px] text-[var(--text-muted)]">
-                      {locale === "zh" ? "端到端密文传输" : "End-to-end encrypted"}
+                      {walletMode === "demo" ? (locale === "zh" ? "演示上限 " : "Demo limit ") + (isCollateralTab ? "10" : "10,000") : "ERC-7984"}
                     </span>
                   </div>
 
                   <div className="relative flex items-center">
                     <input
                       type="text"
-                      inputMode="decimal"
+                      inputMode="decimal" id="vault-amount" disabled={busy} aria-invalid={invalidAmount}
                       value={amountInput}
                       onChange={(e) => setAmountInput(e.target.value)}
                       placeholder="0.00"
@@ -440,7 +390,7 @@ export default function VaultView({
                     {presets.map((p) => (
                       <button
                         key={p.label}
-                        type="button"
+                        type="button" disabled={busy}
                         onClick={() => setAmountInput(p.val)}
                         className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition cursor-pointer"
                       >
@@ -450,7 +400,11 @@ export default function VaultView({
                   </div>
                 </div>
 
-                {decrypted && projectedRisk ? (
+                {invalidAmount ? (
+                  <p role="alert" className="text-xs text-[var(--accent-danger)]">
+                    {locale === "zh" ? "请在允许范围内输入正数，最多 6 位小数。" : "Enter a positive amount within the limit, with up to six decimals."}
+                  </p>
+                ) : decrypted && projectedRisk ? (
                   <div
                     className={`p-3.5 rounded-xl border text-xs space-y-2 ${
                       willTriggerBranchlessZero
@@ -470,13 +424,13 @@ export default function VaultView({
                     </div>
                     <div className="flex flex-wrap items-center gap-4 pt-1 font-mono-num text-[11px] text-[var(--text-secondary)]">
                       <span>
-                        {locale === "zh" ? "预计质押率：" : "Projected LTV: "}
+                        {locale === "zh" ? "请求后 LTV（估算） " : "Requested LTV "}
                         <strong className="text-[var(--text-primary)]">
-                          {(projectedRisk.ltvBps / 100).toFixed(2)}%
+                          {Number.isFinite(projectedRisk.ltvBps) ? `${(projectedRisk.ltvBps / 100).toFixed(2)}%` : "∞"}
                         </strong>
                       </span>
                       <span>
-                        {locale === "zh" ? "预计健康因子：" : "Projected HF: "}
+                        {locale === "zh" ? "预计健康因子 " : "Estimated HF "}
                         <strong className="text-[var(--text-primary)]">
                           {projectedRisk.healthFactor === null
                             ? "∞"
@@ -490,19 +444,30 @@ export default function VaultView({
                     <Lock className="w-4 h-4 text-[var(--accent-indigo)] shrink-0" />
                     <span>
                       {locale === "zh"
-                        ? "金额将在本地加密后上链；在右侧解锁当前仓位即可实时预览预计质押率。"
-                        : "Amounts are encrypted locally before broadcast. Reveal your position on the right to preview projected LTV."}
+                        ? "解密当前仓位后可预览操作对借款比例的影响。"
+                        : "Reveal your position to preview the effect on your loan-to-value ratio."}
                     </span>
                   </div>
                 )}
+                <dl className="trade-terms">
+                  <div><dt>{locale === "zh" ? "预言机报价" : "Oracle price"}</dt><dd>{formatUsd6(priceUsd6)} / BNB</dd></div>
+                  <div><dt>{locale === "zh" ? "可借上限" : "Borrow limit"}</dt><dd>{maxLtvBps / 100}% LTV</dd></div>
+                  <div><dt>{locale === "zh" ? "清算阈值" : "Liquidation threshold"}</dt><dd>{liqThreshBps / 100}% LTV</dd></div>
+                </dl>
               </div>
             )}
           </div>
 
           <div className="mt-5 pt-4 border-t border-[var(--border-subtle)] space-y-3">
+            {missingOperator && (
+              <p className="text-xs text-[var(--accent-gold)]">
+                {locale === "zh" ? `需要授权 ${unitSymbol}。` : `${unitSymbol} approval required. `}
+                {walletMode === "metamask" && (locale === "zh" ? "可通过领测试币完成封装和授权。" : "The Test Tokens flow wraps and approves tokens.")}
+              </p>
+            )}
             {actionTab !== "faucet" && (
               <button
-                disabled={busy || !protocol?.deployed}
+                disabled={busy || !!decryptBusy || refreshing || readOnly || blocked || invalidAmount || !position || !protocol?.deployed}
                 onClick={handleSubmitAction}
                 className="w-full py-3 px-4 rounded-xl text-xs font-semibold bg-[var(--accent-emerald)] text-black hover:opacity-95 disabled:opacity-40 transition flex items-center justify-center gap-2 cursor-pointer"
               >
@@ -522,7 +487,7 @@ export default function VaultView({
 
             {statusMsg && (
               <div
-                className={`p-3 rounded-xl text-xs flex flex-col gap-1.5 border ${
+                className={`p-3 rounded-xl text-xs flex flex-col gap-1.5 border wrap-anywhere ${
                   statusMsg.type === "ok"
                     ? "bg-[var(--accent-emerald-soft)] border-[var(--accent-emerald)]/35"
                     : "bg-[var(--accent-danger-soft)] border-[var(--accent-danger)]/35"
@@ -553,7 +518,7 @@ export default function VaultView({
         </div>
 
         {/* Right: Your Shielded Position */}
-        <div className="xl:col-span-6 surface-card p-5 flex flex-col justify-between">
+        <div className="lg:col-span-6 surface-card p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-start justify-between gap-2 pb-4 border-b border-[var(--border-subtle)]">
               <div>
@@ -589,14 +554,14 @@ export default function VaultView({
             </div>
 
             {/* 4 Key Position Metrics */}
-            <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="mt-4 grid grid-cols-2 gap-3 vault-values">
               <div className="surface-elevated p-4">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-[var(--text-muted)]">{t.vault.collateralLabel}</span>
                   <TokenBadge symbol="cWBNB" size={20} />
                 </div>
                 <div className="mt-2 text-lg font-semibold font-mono-num">
-                  {decrypted ? `${formatUnits6(decrypted.collateralRaw, 2)} cWBNB` : "•••• cWBNB"}
+                  {decrypted ? `${formatBalance(decrypted.collateralRaw)} cWBNB` : "•••• cWBNB"}
                 </div>
                 <div className="text-[11px] font-mono-num text-[var(--text-secondary)] mt-0.5">
                   {currentRisk ? formatUsd6(currentRisk.collateralUsd6, 2) : t.common.shielded}
@@ -609,7 +574,7 @@ export default function VaultView({
                   <TokenBadge symbol="cUSDC" size={20} />
                 </div>
                 <div className="mt-2 text-lg font-semibold font-mono-num">
-                  {decrypted ? `${formatUnits6(decrypted.debtRaw, 2)} cUSDC` : "•••• cUSDC"}
+                  {decrypted ? `${formatBalance(decrypted.debtRaw)} cUSDC` : "•••• cUSDC"}
                 </div>
                 <div className="text-[11px] font-mono-num text-[var(--text-secondary)] mt-0.5">
                   {currentRisk
@@ -641,7 +606,9 @@ export default function VaultView({
                   {!currentRisk
                     ? locale === "zh"
                       ? "点击下方按钮解锁"
-                      : "Sign to reveal"
+                      : "Reveal to inspect"
+                    : currentRisk.status === "warning"
+                    ? locale === "zh" ? "接近或超过可借上限" : "Near or above borrow limit"
                     : currentRisk.status === "underwater"
                     ? locale === "zh"
                       ? "高于清算线"
@@ -672,14 +639,14 @@ export default function VaultView({
               <div className="flex items-center justify-between text-xs">
                 <span className="text-[var(--text-secondary)] font-medium">{t.vault.ltvLabel}</span>
                 <span className="font-mono-num font-semibold">
-                  {currentRisk ? `${(currentRisk.ltvBps / 100).toFixed(2)}%` : t.common.shielded}
+                  {currentRisk ? Number.isFinite(currentRisk.ltvBps) ? `${(currentRisk.ltvBps / 100).toFixed(2)}%` : "∞" : t.common.shielded}
                 </span>
               </div>
               <div className="relative mt-2.5 h-2.5 w-full rounded-full bg-[var(--bg-canvas)] overflow-hidden">
                 <div
                   className="h-full rounded-full transition-all duration-300"
                   style={{
-                    width: `${currentRisk ? Math.max(2, ltvPct) : 0}%`,
+                    width: `${currentRisk ? ltvPct : 0}%`,
                     backgroundColor:
                       currentRisk?.status === "underwater"
                         ? "var(--accent-danger)"
@@ -712,8 +679,8 @@ export default function VaultView({
 
           <div className="mt-5 pt-4 border-t border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
-              disabled={decryptBusy !== null || !protocol?.deployed}
-              onClick={() => handleDecrypt("borrower")}
+              disabled={busy || refreshing || readOnly || !position || decryptBusy !== null || !protocol?.deployed}
+              onClick={() => onReveal("borrower")}
               className="py-2.5 px-3 rounded-xl text-xs font-semibold bg-[var(--accent-indigo)] text-white hover:opacity-95 disabled:opacity-40 transition flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               {decryptBusy === "borrower" ? (
@@ -726,8 +693,8 @@ export default function VaultView({
 
             {walletMode === "demo" && (
               <button
-                disabled={decryptBusy !== null || !protocol?.deployed}
-                onClick={() => handleDecrypt("auditor")}
+                disabled={busy || refreshing || readOnly || !position || decryptBusy !== null || !protocol?.deployed}
+                onClick={() => onReveal("auditor")}
                 className="py-2.5 px-3 rounded-xl text-xs font-semibold bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent-emerald)] disabled:opacity-40 transition flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 {decryptBusy === "auditor" ? (

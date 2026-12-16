@@ -1,10 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
+import { privateKeyToAccount } from "viem/accounts";
 import { getActiveAddresses } from "@/lib/deployment";
 import { getBscPublicClient } from "@/lib/rpc";
 import { CIPHERLEND_ABI, ZAMA_BSC_TESTNET, ZERO_HANDLE } from "@/lib/contracts";
 import { checkRateLimit, sanitizeErrorMessage } from "@/lib/api-guard";
 
 export const dynamic = "force-dynamic";
+
+function checkKeyAlignment(pk: string | undefined, expectedAddress: string | undefined): boolean {
+  if (!pk || !/^0x[0-9a-fA-F]{64}$/.test(pk.trim())) return false;
+  try {
+    const derived = privateKeyToAccount(pk.trim() as `0x${string}`).address;
+    if (!expectedAddress) return true;
+    return derived.toLowerCase() === expectedAddress.toLowerCase();
+  } catch {
+    return false;
+  }
+}
 
 export async function GET(req: NextRequest) {
   const rl = checkRateLimit(req, "protocol", 60, 60_000);
@@ -13,19 +25,33 @@ export async function GET(req: NextRequest) {
   try {
     const active = getActiveAddresses();
     const client = getBscPublicClient(active.rpcUrl);
-    const blockNumber = await client.getBlockNumber();
+    const snapshotBlock = await client.getBlockNumber();
+    const fetchedAt = new Date().toISOString();
 
-    const demoConfigured = Boolean(
-      process.env.DEMO_BORROWER_PRIVATE_KEY && active.deployed
-    );
+    const expectedBorrower = active.manifest?.demoParticipants?.healthyVaultBorrower;
+    const expectedAuditor = active.manifest?.demoParticipants?.authorizedAuditor;
+    const borrowerAligned = checkKeyAlignment(process.env.DEMO_BORROWER_PRIVATE_KEY, expectedBorrower);
+    const auditorAligned = checkKeyAlignment(process.env.DEMO_AUDITOR_PRIVATE_KEY, expectedAuditor);
+
+    const demoCapabilities = {
+      borrowerAligned,
+      auditorAligned,
+      canWrite: active.deployed && borrowerAligned,
+      canDecryptBorrower: active.deployed && borrowerAligned,
+      canDecryptAuditor: active.deployed && auditorAligned,
+    };
+    const demoConfigured = demoCapabilities.canWrite;
 
     if (!active.deployed) {
       return NextResponse.json({
         deployed: false,
         chainId: 97,
-        blockNumber: Number(blockNumber),
+        blockNumber: Number(snapshotBlock),
+        snapshotBlock: Number(snapshotBlock),
+        fetchedAt,
         zamaProtocol: ZAMA_BSC_TESTNET,
         demoConfigured: false,
+        demoCapabilities,
         manifest: null,
         liveState: null,
       });
@@ -35,6 +61,7 @@ export async function GET(req: NextRequest) {
       active.manifest?.demoParticipants?.deployerAndLp ||
       "0x0000000000000000000000000000000000000000";
 
+    // Pin all reads to the exact same block height for single-snapshot consistency (A6)
     const [
       configTuple,
       protocolId,
@@ -47,40 +74,49 @@ export async function GET(req: NextRequest) {
         address: active.cipherLend,
         abi: CIPHERLEND_ABI,
         functionName: "getProtocolConfig",
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.cipherLend,
         abi: CIPHERLEND_ABI,
         functionName: "confidentialProtocolId",
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.cipherLend,
         abi: CIPHERLEND_ABI,
         functionName: "totalUniqueBorrowers",
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.cipherLend,
         abi: CIPHERLEND_ABI,
         functionName: "totalCheckRequests",
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.cipherLend,
         abi: CIPHERLEND_ABI,
         functionName: "totalLiquidationsExecuted",
+        blockNumber: snapshotBlock,
       }),
       client.readContract({
         address: active.cipherLend,
         abi: CIPHERLEND_ABI,
         functionName: "getLiquidityHandles",
         args: [demoAddr],
+        blockNumber: snapshotBlock,
       }),
     ]);
 
     return NextResponse.json({
       deployed: true,
       chainId: 97,
-      blockNumber: Number(blockNumber),
+      blockNumber: Number(snapshotBlock),
+      snapshotBlock: Number(snapshotBlock),
+      fetchedAt,
       demoConfigured,
+      demoCapabilities,
       zamaProtocol: ZAMA_BSC_TESTNET,
       addresses: {
         cipherLend: active.cipherLend,

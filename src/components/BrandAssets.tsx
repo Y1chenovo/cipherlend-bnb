@@ -1,260 +1,149 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
+import { formatUsd6 } from "@/lib/math";
 
-export function BrandMark({ className = "w-8 h-8" }: { className?: string }) {
+export function BrandMark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+    <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden>
+      <path d="M33 9 18 1 3 9v18l15 8 15-8-6-3.3-9 4.8-9-4.8V12.3l9-4.8 9 4.8z" fill="var(--accent-emerald)" />
+      <path d="m18 11 11 6v2l-11 6-6-3.2v-7.6z" fill="var(--accent-emerald)" opacity=".65" />
+    </svg>
+  );
+}
+
+export function TokenBadge({ symbol, size = 24 }: { symbol: "cWBNB" | "cUSDC"; size?: number }) {
+  const bnb = symbol === "cWBNB";
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="token">
+      <circle cx="16" cy="16" r="15" fill={bnb ? "#f6bb21" : "#2877d5"} />
+      {bnb ? (
+        <path fill="white" d="m16 5 7 7-2.6 2.6L16 10.2l-4.4 4.4L9 12zm0 22 7-7-2.6-2.6-4.4 4.4-4.4-4.4L9 20zM5 16l2.7-2.7 2.7 2.7-2.7 2.7zm16.6 0 2.7-2.7L27 16l-2.7 2.7zM13 16l3-3 3 3-3 3z" />
+      ) : (
+        <path fill="none" stroke="white" strokeWidth="1.8" strokeLinecap="round" d="M12 7a9.8 9.8 0 0 0 0 18M20 7a9.8 9.8 0 0 1 0 18M16 9v2m0 10v2m3.1-10c-.6-3-6.4-2.8-6.4.4 0 3.4 6.6 1.4 6.6 5 0 3.2-6 3.6-6.8.2" />
+      )}
+    </svg>
+  );
+}
+
+// Decorative, isometric vault chip. Keep the circuit pattern independent of account data.
+export function VaultChip() {
+  return (
+    <svg viewBox="0 0 250 148" className="vault-chip" fill="none" aria-hidden>
       <defs>
-        <linearGradient id="cl-grad" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#10B981" />
-          <stop offset="55%" stopColor="#14B8A6" />
-          <stop offset="100%" stopColor="#F0B90B" />
+        <linearGradient id="lid" x2="0.9" y2="1">
+          <stop stopColor="#44f3c7" stopOpacity=".6" /><stop offset="1" stopColor="#008673" stopOpacity=".2" />
         </linearGradient>
+        <linearGradient id="edge">
+          <stop stopColor="#0c826e" /><stop offset=".5" stopColor="#35e5b6" /><stop offset=".51" stopColor="#13af8c" /><stop offset="1" stopColor="#076a66" />
+        </linearGradient>
+        <pattern id="wires" width="48" height="24" patternUnits="userSpaceOnUse">
+          <path d="M0 12 24 0 48 12 24 24Z" stroke="currentColor" strokeWidth=".6" />
+          <circle cx="24" cy="0" r="1" fill="currentColor" />
+        </pattern>
       </defs>
-      <rect width="36" height="36" rx="10" fill="url(#cl-grad)" fillOpacity="0.14" />
-      <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="9.25" stroke="url(#cl-grad)" strokeWidth="1.2" strokeOpacity="0.55" />
-      <path
-        d="M18 7.5L26.5 11.4V18.1C26.5 23.15 22.92 27.6 18 29C13.08 27.6 9.5 23.15 9.5 18.1V11.4L18 7.5Z"
-        stroke="url(#cl-grad)"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-        fill="url(#cl-grad)"
-        fillOpacity="0.12"
-      />
-      <rect x="15.1" y="16.4" width="5.8" height="4.8" rx="1.2" fill="url(#cl-grad)" />
-      <path
-        d="M16.2 16.4V14.9C16.2 13.9 17 13.1 18 13.1C19 13.1 19.8 13.9 19.8 14.9V16.4"
-        stroke="url(#cl-grad)"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
+      <rect width="250" height="148" fill="url(#wires)" opacity=".18" />
+      <g stroke="currentColor" opacity=".6">
+        <path d="M10 60 50 80h28l56 28 64-32 20 10 32-16M40 28l52 26M67 119l48-24M167 46l40-20M185 92l36 18" />
+        {[[50,80],[40,28],[67,119],[207,26],[221,110],[218,86]].map(([x,y]) => <circle key={x} cx={x} cy={y} r="2" fill="currentColor" />)}
+      </g>
+      <g transform="translate(135,62)" strokeLinejoin="round">
+        {[28,14,0].map(d => (
+          <g key={d} transform={`translate(0,${d})`} opacity={1 - d / 40}>
+            <path d="M-54 0v7L0 35 54 7V0L0 28Z" fill="url(#edge)" />
+            <path d="M-54 0 0-28 54 0 0 28Z" fill="#063b39" />
+            <path d="M-54 0 0-28 54 0 0 28Z" fill="url(#lid)" stroke="#85ffe2" />
+          </g>
+        ))}
+        <g transform="matrix(.96 -.5 .96 .5 0 0)">
+          <rect x="-13" y="-5" width="26" height="19" rx="4" fill="#ccfff1" />
+          <path d="M-8-4v-5a8 8 0 0 1 16 0v5" stroke="#ccfff1" strokeWidth="4" />
+          <path d="M0 2v5" stroke="#0b7259" strokeWidth="4" strokeLinecap="round" />
+        </g>
+      </g>
     </svg>
   );
 }
 
-export function TokenBadge({
-  symbol,
-  size = 24,
-}: {
-  symbol: "cWBNB" | "cUSDC";
-  size?: number;
+export function ProtectionCurveChart({ spot, cap, threshold, collateral, debt, trigger, zh }: {
+  spot: number; cap: number; threshold: number; collateral: number; debt: number; trigger?: bigint | null; zh: boolean;
 }) {
-  if (symbol === "cWBNB") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 28 28" fill="none" aria-hidden="true" className="shrink-0">
-        <circle cx="14" cy="14" r="14" fill="#F0B90B" fillOpacity="0.16" />
-        <circle cx="14" cy="14" r="13.25" stroke="#F0B90B" strokeOpacity="0.45" strokeWidth="1.2" />
-        <path
-          d="M14 7.5L17.9 11.4L16.45 12.85L14 10.4L11.55 12.85L10.1 11.4L14 7.5ZM7.5 14L8.95 12.55L10.4 14L8.95 15.45L7.5 14ZM14 20.5L10.1 16.6L11.55 15.15L14 17.6L16.45 15.15L17.9 16.6L14 20.5ZM17.6 14L19.05 12.55L20.5 14L19.05 15.45L17.6 14ZM14 12.4L15.6 14L14 15.6L12.4 14L14 12.4Z"
-          fill="#F0B90B"
-        />
-      </svg>
-    );
-  }
-  return (
-    <svg width={size} height={size} viewBox="0 0 28 28" fill="none" aria-hidden="true" className="shrink-0">
-      <circle cx="14" cy="14" r="14" fill="#10B981" fillOpacity="0.15" />
-      <circle cx="14" cy="14" r="13.25" stroke="#10B981" strokeOpacity="0.45" strokeWidth="1.2" />
-      <path
-        d="M14 8.2V19.8M16.6 11.2C16.6 10.1 15.45 9.4 14 9.4C12.55 9.4 11.4 10.1 11.4 11.2C11.4 12.3 12.4 12.85 14 13.3C15.6 13.75 16.7 14.3 16.7 15.55C16.7 16.75 15.5 17.5 14 17.5C12.45 17.5 11.3 16.75 11.3 15.6"
-        stroke="#10B981"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-/**
- * Institutional LTV & Liquidation Protection Curve across WBNB spot price.
- * Visually illustrates why liquidation hunters cannot locate the trigger threshold.
- */
-export function ProtectionCurveChart({
-  spotPriceUsd,
-  maxLtvPct,
-  liqThreshPct,
-  collateralUnits,
-  debtUsd,
-  isDecrypted,
-  locale,
-}: {
-  spotPriceUsd: number;
-  maxLtvPct: number;
-  liqThreshPct: number;
-  collateralUnits: number;
-  debtUsd: number;
-  isDecrypted: boolean;
-  locale: "en" | "zh";
-}) {
-  const minPrice = 260;
-  const maxPrice = 820;
-  const width = 460;
-  const height = 190;
-  const padL = 40;
-  const padR = 16;
-  const padT = 18;
-  const padB = 30;
-  const innerW = width - padL - padR;
-  const innerH = height - padT - padB;
-
-  const toX = (p: number) => padL + ((p - minPrice) / (maxPrice - minPrice)) * innerW;
-  const toY = (ltv: number) => padT + innerH - (Math.min(100, Math.max(0, ltv)) / 100) * innerH;
-
-  // Use decrypted vault numbers when revealed; otherwise plot a representative 50% LTV reference curve (explicitly labeled)
-  const effCol = isDecrypted && collateralUnits > 0 ? collateralUnits : 5;
-  const effDebt = isDecrypted && debtUsd > 0 ? debtUsd : 1500;
-
-  const pts: string[] = [];
-  for (let p = minPrice; p <= maxPrice; p += 14) {
-    const ltv = effCol * p > 0 ? (effDebt / (effCol * p)) * 100 : 100;
-    pts.push(`${toX(p).toFixed(1)},${toY(ltv).toFixed(1)}`);
+  const [scenario, setScenario] = useState(100);
+  if (!debt || !collateral) {
+    return <div className="empty-plot">{!debt
+      ? zh ? "当前没有借款，无清算触发价。" : "No outstanding debt. No liquidation price."
+      : zh ? "存在未偿债务，抵押余额为零。" : "Outstanding debt with no collateral."}</div>;
   }
 
-  const spotLtv = effCol * spotPriceUsd > 0 ? (effDebt / (effCol * spotPriceUsd)) * 100 : 0;
-  // Floor to cents to match on-chain integer liquidationPriceUsd6 calculation
-  const liqPrice =
-    effCol > 0 && effDebt > 0
-      ? Math.floor((effDebt / (effCol * (liqThreshPct / 100))) * 100) / 100
-      : 0;
-  const clampedSpotX = toX(Math.min(maxPrice, Math.max(minPrice, spotPriceUsd)));
-  const clampedSpotY = toY(spotLtv);
-  const liqX = toX(Math.min(maxPrice, Math.max(minPrice, liqPrice)));
-
-  const yMaxLtv = toY(maxLtvPct);
-  const yLiq = toY(liqThreshPct);
-
+  const price = spot * scenario / 100;
+  const ltv = (p: number) => 100 * debt / (collateral * p);
+  const max = Math.max(100, Math.ceil(ltv(spot / 2) / 25) * 25);
+  const x = (pct: number) => 50 + (pct - 50) * 4.3;
+  const y = (v: number) => 12 + 160 * (1 - Math.min(v, max) / max);
+  const points = Array.from({length: 101}, (_, i) => {
+    const pct = i + 50;
+    return `${x(pct).toFixed(2)},${y(ltv(spot * pct / 100)).toFixed(2)}`;
+  }).join(" ");
+  const spotX = x(scenario);
+  const spotY = y(ltv(price));
+  const value = ltv(price);
+  const triggerPct = 100 * Number(trigger ?? 0n) / (spot * 1e6);
+  const triggerLabel = trigger ? formatUsd6(trigger) : "";
+  const badgeY = Math.max(33, y(threshold));
+  const badgeX = Math.min(425, Math.max(105, x(triggerPct)));
+  const text = `${formatUsd6(BigInt(Math.round(price * 1e6)))} · ${value.toFixed(2)}% LTV`;
+  const fmt = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
   return (
-    <div className="w-full">
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto block" role="img" aria-label="LTV protection curve">
-        <defs>
-          <linearGradient id="curve-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#10B981" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="#10B981" stopOpacity="0.01" />
-          </linearGradient>
-          <linearGradient id="danger-band" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#EF4444" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="#EF4444" stopOpacity="0.03" />
-          </linearGradient>
-        </defs>
-
-        {/* Danger Zone Above Liquidation Threshold */}
-        <rect x={padL} y={padT} width={innerW} height={yLiq - padT} fill="url(#danger-band)" rx="4" />
-
-        {/* Horizontal Gridlines */}
-        {[25, 50, 75, 100].map((tick) => (
-          <g key={tick}>
-            <line
-              x1={padL}
-              y1={toY(tick)}
-              x2={width - padR}
-              y2={toY(tick)}
-              stroke="var(--border-subtle)"
-              strokeDasharray="3 3"
-            />
-            <text
-              x={padL - 8}
-              y={toY(tick) + 3.5}
-              textAnchor="end"
-              fontSize="9.5"
-              fill="var(--text-muted)"
-              className="font-mono-num"
-            >
-              {tick}%
-            </text>
-          </g>
-        ))}
-
-        {/* Max LTV & Liquidation Threshold Lines */}
-        <line x1={padL} y1={yMaxLtv} x2={width - padR} y2={yMaxLtv} stroke="var(--accent-gold)" strokeWidth="1" strokeDasharray="4 3" />
-        <line x1={padL} y1={yLiq} x2={width - padR} y2={yLiq} stroke="var(--accent-danger)" strokeWidth="1.15" />
-
-        <text x={width - padR - 4} y={yLiq - 4} textAnchor="end" fontSize="9.5" fill="var(--accent-danger)" fontWeight="600">
-          {locale === "zh" ? `清算线 ${liqThreshPct}%` : `Liq ${liqThreshPct}%`}
-        </text>
-        <text x={width - padR - 4} y={yMaxLtv + 11} textAnchor="end" fontSize="9.5" fill="var(--accent-gold)" fontWeight="600">
-          {locale === "zh" ? `上限 ${maxLtvPct}%` : `Cap ${maxLtvPct}%`}
-        </text>
-
-        {/* Curve Area + Stroke */}
-        <polygon
-          points={`${padL},${padT + innerH} ${pts.join(" ")} ${width - padR},${padT + innerH}`}
-          fill="url(#curve-fill)"
-        />
-        <polyline
-          points={pts.join(" ")}
-          fill="none"
-          stroke={isDecrypted ? "#10B981" : "#64748B"}
-          strokeWidth="2.2"
-          strokeDasharray={isDecrypted ? undefined : "5 4"}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-
-        {/* Hidden Liquidation Point Marker */}
-        {isDecrypted && liqPrice >= minPrice && liqPrice <= maxPrice && (
-          <g>
-            <line x1={liqX} y1={yLiq} x2={liqX} y2={padT + innerH} stroke="var(--accent-danger)" strokeDasharray="2 2" strokeOpacity="0.65" />
-            <circle cx={liqX} cy={yLiq} r="4" fill="var(--accent-danger)" stroke="var(--bg-card)" strokeWidth="1.5" />
-            <rect
-              x={liqX + 7}
-              y={Math.max(padT + 2, yLiq - 19)}
-              width="52"
-              height="16"
-              rx="4"
-              fill="var(--bg-card)"
-              fillOpacity="0.92"
-              stroke="var(--accent-danger)"
-              strokeOpacity="0.5"
-              strokeWidth="0.8"
-            />
-            <text
-              x={liqX + 33}
-              y={Math.max(padT + 13, yLiq - 8)}
-              textAnchor="middle"
-              fontSize="9"
-              fill="var(--accent-danger)"
-              fontWeight="600"
-              className="font-mono-num"
-            >
-              ${liqPrice.toFixed(2)}
-            </text>
-          </g>
-        )}
-
-        {/* Current Spot Marker */}
-        <line x1={clampedSpotX} y1={padT} x2={clampedSpotX} y2={padT + innerH} stroke="var(--accent-emerald)" strokeOpacity="0.35" strokeDasharray="3 3" />
-        <circle cx={clampedSpotX} cy={clampedSpotY} r="4.5" fill="var(--accent-emerald)" stroke="var(--bg-card)" strokeWidth="2" />
-
-        {/* X Axis Price Ticks */}
-        {[300, 450, 600, 750].map((price) => (
-          <text
-            key={price}
-            x={toX(price)}
-            y={height - 8}
-            textAnchor="middle"
-            fontSize="9.5"
-            fill="var(--text-muted)"
-            className="font-mono-num"
-          >
-            ${price}
-          </text>
-        ))}
-      </svg>
-
-      <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-        <span>
-          {isDecrypted
-            ? locale === "zh"
-              ? "已基于你本地解密的真实仓位绘制（公链不可见）"
-              : "Plotted locally from your decrypted vault (invisible on-chain)"
-            : locale === "zh"
-            ? "未解密状态：外部仅见加密占位曲线，真实清算价完全隐藏"
-            : "Encrypted view: external observers cannot see true liquidation price"}
-        </span>
-        <span className="font-mono-num text-[var(--accent-emerald)] font-medium">
-          WBNB ${spotPriceUsd.toFixed(0)}
-        </span>
+    <div className="plot">
+      <div className="plot-value">
+        <strong style={{ color: value > threshold ? "var(--accent-danger)" : "var(--accent-emerald)" }}>{value.toFixed(2)}%</strong>
+        <span>LTV {zh ? "对应" : "at"} {formatUsd6(BigInt(Math.round(price * 1e6)))} / BNB</span>
+        {scenario !== 100 && <button onClick={() => setScenario(100)}>{zh ? "重置" : "Reset"}</button>}
+      </div>
+      <div className="chart-body">
+        <svg viewBox="0 0 508 206" className="w-full" role="img" aria-label={text}>
+          <defs>
+            <linearGradient id="area" x1="0" x2="0" y1="0" y2="1">
+              <stop stopColor="var(--accent-emerald)" stopOpacity=".36" />
+              <stop offset="1" stopColor="var(--accent-emerald)" stopOpacity=".01" />
+            </linearGradient>
+          </defs>
+          {[0,1,2,3,4].map(i => {
+            const v = max * i / 4;
+            return <g key={i}>
+              <line x1="50" x2="480" y1={y(v)} y2={y(v)} stroke="var(--border-subtle)" />
+              <text x="40" y={y(v) + 4} textAnchor="end">{fmt.format(v)}%</text>
+            </g>;
+          })}
+          {[50,75,100,125,150].map(pct => (
+            <g key={pct}>
+              <line x1={x(pct)} x2={x(pct)} y1="12" y2="172" stroke="var(--border-subtle)" strokeDasharray="3 5" />
+              <text x={x(pct)} y="196" textAnchor="middle">${fmt.format(spot * pct / 100)}</text>
+            </g>
+          ))}
+          <rect x="50" width="430" y="12" height={y(threshold)-12} fill="var(--accent-danger)" opacity=".06" />
+          <polygon points={`50,172 ${points} 480,172`} fill="url(#area)" />
+          <line x1="50" x2="480" y1={y(cap)} y2={y(cap)} stroke="var(--accent-gold)" strokeDasharray="5 5" />
+          <line x1="50" x2="480" y1={y(threshold)} y2={y(threshold)} stroke="var(--accent-danger)" strokeDasharray="5 4" />
+          <polyline points={points} fill="none" stroke="var(--accent-emerald)" strokeWidth="2.8" strokeLinejoin="round" />
+          {triggerPct >= 50 && triggerPct <= 150 && (
+            <g>
+              <line x1={x(triggerPct)} x2={x(triggerPct)} y1={y(threshold)} y2="172" stroke="var(--accent-danger)" strokeDasharray="2 4" />
+              <circle cx={x(triggerPct)} cy={y(threshold)} r="4.5" fill="var(--accent-danger)" stroke="var(--bg-card)" strokeWidth="2" />
+              <rect x={badgeX - 55} y={badgeY - 31} width="110" height="24" rx="5" fill="var(--bg-card)" stroke="var(--accent-danger)" />
+              <text x={badgeX} y={badgeY - 14} textAnchor="middle" style={{fill: "var(--accent-danger)", fontSize: 14}}>{triggerLabel}</text>
+            </g>
+          )}
+          <path d={`M${spotX} 12V172`} stroke="var(--accent-emerald)" strokeDasharray="3 3" opacity=".65" />
+          <circle cx={spotX} cy={spotY} r="11" fill="var(--accent-emerald)" opacity=".22" />
+          <circle cx={spotX} cy={spotY} r="5" fill="var(--accent-emerald)" stroke="var(--bg-card)" strokeWidth="2" />
+        </svg>
+        <input type="range" min="50" max="150" value={scenario} aria-valuetext={text}
+          aria-label={zh ? "模拟 BNB 价格" : "Simulate BNB price"} onChange={e => setScenario(+e.target.value)} />
+      </div>
+      <div className="legend">
+        <span>{zh ? "可借上限" : "Max LTV"} {cap}%</span>
+        <span>{zh ? "清算线" : "Liquidation"} {threshold}%</span>
       </div>
     </div>
   );

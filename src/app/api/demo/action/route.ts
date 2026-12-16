@@ -41,12 +41,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
   }
 
-  const borrowerPk = process.env.DEMO_BORROWER_PRIVATE_KEY as `0x${string}` | undefined;
-  const auditorPk = process.env.DEMO_AUDITOR_PRIVATE_KEY as `0x${string}` | undefined;
-  if (!borrowerPk) {
-    return NextResponse.json({ error: "Demo testnet signer is not configured." }, { status: 503 });
-  }
-
   const active = getActiveAddresses();
   if (!active.deployed) {
     return NextResponse.json({ error: "Contracts are not deployed yet." }, { status: 503 });
@@ -57,8 +51,29 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unsupported demo action." }, { status: 400 });
   }
 
-  const borrowerAcc = privateKeyToAccount(borrowerPk);
-  const defaultAuditor = auditorPk ? privateKeyToAccount(auditorPk).address : undefined;
+  // A3: Parse and verify signer keys cleanly inside try/catch
+  let borrowerAcc: ReturnType<typeof privateKeyToAccount>;
+  let defaultAuditor: `0x${string}` | undefined;
+  try {
+    const borrowerPk = process.env.DEMO_BORROWER_PRIVATE_KEY?.trim();
+    const auditorPk = process.env.DEMO_AUDITOR_PRIVATE_KEY?.trim();
+    if (!borrowerPk || !/^0x[0-9a-fA-F]{64}$/.test(borrowerPk)) {
+      return NextResponse.json({ error: "Demo testnet signer is not configured." }, { status: 503 });
+    }
+    borrowerAcc = privateKeyToAccount(borrowerPk as `0x${string}`);
+    const expectedBorrower = active.manifest?.demoParticipants?.healthyVaultBorrower;
+    if (expectedBorrower && borrowerAcc.address.toLowerCase() !== expectedBorrower.toLowerCase()) {
+      return NextResponse.json(
+        { error: "Demo signer configuration mismatch; demo writes disabled." },
+        { status: 503 }
+      );
+    }
+    if (auditorPk && /^0x[0-9a-fA-F]{64}$/.test(auditorPk)) {
+      defaultAuditor = privateKeyToAccount(auditorPk as `0x${string}`).address;
+    }
+  } catch {
+    return NextResponse.json({ error: "Invalid demo signer configuration." }, { status: 503 });
+  }
 
   try {
     return await sponsorTxMutex.runExclusive(async () => {
@@ -79,7 +94,6 @@ export async function POST(req: NextRequest) {
           args: [borrowerAcc.address],
         });
       } else if (action === "grantAuditorAccess") {
-        // Demo Mode locks auditor ACL strictly to the designated testnet compliance auditor
         if (!defaultAuditor) {
           return NextResponse.json({ error: "Demo compliance auditor not configured." }, { status: 503 });
         }
@@ -117,7 +131,7 @@ export async function POST(req: NextRequest) {
           publicClient,
           walletClient,
           relayers: {
-            [zamaBscTestnet.id]: zamaNodeRelayer({ timeout: 32_000 }),
+            [zamaBscTestnet.id]: zamaNodeRelayer({ timeout: 30_000 }),
           },
           storage: memoryStorage,
         });
@@ -145,33 +159,49 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const receipt = await publicClient.waitForTransactionReceipt({
-        hash: txHash,
-        confirmations: 1,
-        timeout: 25_000,
-      });
+      // A3: Separate broadcast from receipt wait so a slow confirmation never discards txHash
+      try {
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: txHash,
+          confirmations: 1,
+          timeout: 24_000,
+        });
 
-      if (receipt.status !== "success") {
+        if (receipt.status !== "success") {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: "On-chain transaction reverted.",
+              action,
+              txHash,
+              blockNumber: Number(receipt.blockNumber),
+            },
+            { status: 422 }
+          );
+        }
+
+        return NextResponse.json({
+          ok: true,
+          pending: false,
+          action,
+          txHash,
+          blockNumber: Number(receipt.blockNumber),
+          gasUsed: receipt.gasUsed.toString(),
+          borrowerAddress: borrowerAcc.address,
+        });
+      } catch {
         return NextResponse.json(
           {
-            ok: false,
-            error: "On-chain transaction reverted.",
+            ok: true,
+            pending: true,
             action,
             txHash,
-            blockNumber: Number(receipt.blockNumber),
+            borrowerAddress: borrowerAcc.address,
+            message: "Transaction broadcast to BSC Testnet; awaiting block confirmation.",
           },
-          { status: 422 }
+          { status: 202 }
         );
       }
-
-      return NextResponse.json({
-        ok: true,
-        action,
-        txHash,
-        blockNumber: Number(receipt.blockNumber),
-        gasUsed: receipt.gasUsed.toString(),
-        borrowerAddress: borrowerAcc.address,
-      });
     });
   } catch (err) {
     return NextResponse.json(

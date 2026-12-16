@@ -21,7 +21,8 @@ import { bscTestnet as zamaBscTestnet, node as zamaNodeRelayer } from "@zama-fhe
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 
-const RPC_URL = process.env.BSC_TESTNET_RPC || "https://data-seed-prebsc-1-s1.bnbchain.org:8545";
+const PUBLIC_BSC_TESTNET_RPC = "https://data-seed-prebsc-1-s1.bnbchain.org:8545";
+const RPC_URL = process.env.BSC_TESTNET_RPC || PUBLIC_BSC_TESTNET_RPC;
 const OFFICIAL_USDC_MOCK = getAddress("0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC");
 const OFFICIAL_CUSDC_MOCK = getAddress("0xbD875FBC6048461f703691793049Da082CeF9e78");
 
@@ -503,80 +504,89 @@ async function main() {
     "Liq Borrower borrow 800 cUSDC"
   );
 
-  // Price shock $600 -> $450 (LTV rises to 88.89% > 82.50% liquidation threshold)
-  const priceShockHash = await deployerWallet.writeContract({
-    address: cipherLendAddr,
-    abi: cipherLendArt.abi,
-    functionName: "updatePrice",
-    args: [450_000_000n],
-  });
-  await waitTx(publicClient, priceShockHash, "Oracle price shock $600 -> $450");
-  txs.priceShockTo450 = priceShockHash;
-
-  // Request 1-bit public underwater check
-  const reqCheckHash = await deployerWallet.writeContract({
-    address: cipherLendAddr,
-    abi: cipherLendArt.abi,
-    functionName: "requestLiquidationCheck",
-    args: [liqBorrower.address],
-  });
-  const reqCheckReceipt = await waitTx(publicClient, reqCheckHash, "Request 1-bit Liquidation Check");
-  txs.requestLiquidationCheck = reqCheckHash;
-
   let underwaterHandle = null;
-  for (const log of reqCheckReceipt.logs) {
-    try {
-      const parsed = decodeEventLog({ abi: cipherLendArt.abi, data: log.data, topics: log.topics });
-      if (parsed.eventName === "LiquidationCheckRequested") {
-        underwaterHandle = parsed.args.underwaterHandle;
-      }
-    } catch {}
-  }
-  if (!underwaterHandle) {
-    const chk = await publicClient.readContract({
+  let clearUnderwater = false;
+  let decryptionProof = "0x";
+  let priceLowered = false;
+
+  try {
+    // Price shock $600 -> $450 (LTV rises to 88.89% > 82.50% liquidation threshold)
+    const priceShockHash = await deployerWallet.writeContract({
       address: cipherLendAddr,
       abi: cipherLendArt.abi,
-      functionName: "getLiquidationCheck",
+      functionName: "updatePrice",
+      args: [450_000_000n],
+    });
+    await waitTx(publicClient, priceShockHash, "Oracle price shock $600 -> $450");
+    txs.priceShockTo450 = priceShockHash;
+    priceLowered = true;
+
+    // Request 1-bit public underwater check
+    const reqCheckHash = await deployerWallet.writeContract({
+      address: cipherLendAddr,
+      abi: cipherLendArt.abi,
+      functionName: "requestLiquidationCheck",
       args: [liqBorrower.address],
     });
-    underwaterHandle = chk.underwaterHandle;
+    const reqCheckReceipt = await waitTx(publicClient, reqCheckHash, "Request 1-bit Liquidation Check");
+    txs.requestLiquidationCheck = reqCheckHash;
+
+    for (const log of reqCheckReceipt.logs) {
+      try {
+        const parsed = decodeEventLog({ abi: cipherLendArt.abi, data: log.data, topics: log.topics });
+        if (parsed.eventName === "LiquidationCheckRequested") {
+          underwaterHandle = parsed.args.underwaterHandle;
+        }
+      } catch {}
+    }
+    if (!underwaterHandle) {
+      const chk = await publicClient.readContract({
+        address: cipherLendAddr,
+        abi: cipherLendArt.abi,
+        functionName: "getLiquidationCheck",
+        args: [liqBorrower.address],
+      });
+      underwaterHandle = chk.underwaterHandle;
+    }
+    console.log(`  1-Bit Underwater Handle: ${underwaterHandle}`);
+
+    // Fetch REAL Zama KMS public decryption + signature proof from BSC Testnet relayer!
+    await sleep(10_000);
+    const publicDec = await decryptPublicWithRetry(deployerSdk, underwaterHandle);
+    clearUnderwater = Boolean(publicDec.clearValues[underwaterHandle]);
+    decryptionProof = publicDec.decryptionProof;
+    console.log(`  [VERIFIED KMS PUBLIC DECRYPT] isUnderwater=${clearUnderwater} | proofLen=${decryptionProof.length}`);
+    if (!clearUnderwater) {
+      throw new Error("Expected underwater handle to decrypt to true at $450!");
+    }
+
+    // Execute encrypted liquidation with verified KMS proof
+    const encMaxRepay = await deployerSdk.encrypt({
+      values: [{ value: 1_000_000_000n, type: "euint64" }],
+      contractAddress: cipherLendAddr,
+      userAddress: deployer.address,
+    });
+    const execLiqHash = await deployerWallet.writeContract({
+      address: cipherLendAddr,
+      abi: cipherLendArt.abi,
+      functionName: "executeLiquidation",
+      args: [liqBorrower.address, encMaxRepay.encryptedValues[0], encMaxRepay.inputProof, true, decryptionProof],
+    });
+    await waitTx(publicClient, execLiqHash, "Execute Liquidation with Zama KMS Proof");
+    txs.executeLiquidation = execLiqHash;
+  } finally {
+    // A1: Always restore oracle price to $600 even if Phase 4 fails mid-flight
+    if (priceLowered) {
+      const restorePriceHash = await deployerWallet.writeContract({
+        address: cipherLendAddr,
+        abi: cipherLendArt.abi,
+        functionName: "updatePrice",
+        args: [600_000_000n],
+      });
+      await waitTx(publicClient, restorePriceHash, "Restore Oracle Price $450 -> $600");
+      txs.restorePriceTo600 = restorePriceHash;
+    }
   }
-  console.log(`  1-Bit Underwater Handle: ${underwaterHandle}`);
-
-  // Fetch REAL Zama KMS public decryption + signature proof from BSC Testnet relayer!
-  await sleep(10_000);
-  const publicDec = await decryptPublicWithRetry(deployerSdk, underwaterHandle);
-  const clearUnderwater = Boolean(publicDec.clearValues[underwaterHandle]);
-  const decryptionProof = publicDec.decryptionProof;
-  console.log(`  [VERIFIED KMS PUBLIC DECRYPT] isUnderwater=${clearUnderwater} | proofLen=${decryptionProof.length}`);
-  if (!clearUnderwater) {
-    throw new Error("Expected underwater handle to decrypt to true at $450!");
-  }
-
-  // Execute encrypted liquidation with verified KMS proof
-  const encMaxRepay = await deployerSdk.encrypt({
-    values: [{ value: 1_000_000_000n, type: "euint64" }],
-    contractAddress: cipherLendAddr,
-    userAddress: deployer.address,
-  });
-  const execLiqHash = await deployerWallet.writeContract({
-    address: cipherLendAddr,
-    abi: cipherLendArt.abi,
-    functionName: "executeLiquidation",
-    args: [liqBorrower.address, encMaxRepay.encryptedValues[0], encMaxRepay.inputProof, true, decryptionProof],
-  });
-  await waitTx(publicClient, execLiqHash, "Execute Liquidation with Zama KMS Proof");
-  txs.executeLiquidation = execLiqHash;
-
-  // Restore oracle price to $600 for live demo UX
-  const restorePriceHash = await deployerWallet.writeContract({
-    address: cipherLendAddr,
-    abi: cipherLendArt.abi,
-    functionName: "updatePrice",
-    args: [600_000_000n],
-  });
-  await waitTx(publicClient, restorePriceHash, "Restore Oracle Price $450 -> $600");
-  txs.restorePriceTo600 = restorePriceHash;
 
   const [liveMockCode, liveCWbnbCode, liveLendCode] = await Promise.all([
     publicClient.getCode({ address: mockWbnbAddr }),
@@ -584,14 +594,14 @@ async function main() {
     publicClient.getCode({ address: cipherLendAddr }),
   ]);
 
-  // Save public deployment proof manifest (ZERO private keys!)
+  // Save public deployment proof manifest (A1: always write fixed public RPC, never custom/keyed env RPC!)
   const manifest = {
     project: "CipherLend",
     network: "BNB Smart Chain Testnet",
     chainId: 97,
     deployedAt: new Date().toISOString(),
     deployBlock: Number(mockReceipt.blockNumber),
-    rpcUrl: RPC_URL,
+    rpcUrl: PUBLIC_BSC_TESTNET_RPC,
     explorerUrl: "https://testnet.bscscan.com",
     zamaProtocol: {
       protocolId: 10001,
@@ -641,20 +651,34 @@ async function main() {
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
   console.log(`\nSaved public proof manifest -> ${manifestPath}`);
 
-  // Persist generated testnet demo keys ONLY in gitignored .env.local if not already set
+  // A1: Incrementally merge managed keys in .env.local without clobbering unrelated local vars (e.g. VERCEL_OIDC_TOKEN)
   const envPath = path.join(ROOT, ".env.local");
-  const envLines = [
-    "# Local-only BSC Testnet deployment & zero-wallet demo keys (NEVER commit!)",
-    `BSC_TESTNET_RPC=${RPC_URL}`,
-    `DEPLOYER_PRIVATE_KEY=${deployerPk}`,
-    `DEMO_BORROWER_PRIVATE_KEY=${demoBorrowerPk}`,
-    `DEMO_AUDITOR_PRIVATE_KEY=${demoAuditorPk}`,
-    `NEXT_PUBLIC_CIPHERLEND_ADDRESS=${cipherLendAddr}`,
-    `NEXT_PUBLIC_CWB_ADDRESS=${cWbnbAddr}`,
-    `NEXT_PUBLIC_MOCK_WBNB_ADDRESS=${mockWbnbAddr}`,
-  ];
-  fs.writeFileSync(envPath, envLines.join("\n") + "\n", "utf8");
-  console.log("Updated local-only .env.local (gitignored).");
+  const managed = {
+    BSC_TESTNET_RPC: RPC_URL,
+    DEPLOYER_PRIVATE_KEY: deployerPk,
+    DEMO_BORROWER_PRIVATE_KEY: demoBorrowerPk,
+    DEMO_AUDITOR_PRIVATE_KEY: demoAuditorPk,
+    NEXT_PUBLIC_CIPHERLEND_ADDRESS: cipherLendAddr,
+    NEXT_PUBLIC_CWB_ADDRESS: cWbnbAddr,
+    NEXT_PUBLIC_MOCK_WBNB_ADDRESS: mockWbnbAddr,
+  };
+  const existingLines = fs.existsSync(envPath) ? fs.readFileSync(envPath, "utf8").split(/\r?\n/) : [];
+  const seenKeys = new Set();
+  const merged = existingLines
+    .filter((line, idx, arr) => !(idx === arr.length - 1 && line === ""))
+    .map((line) => {
+      const m = line.match(/^([A-Z0-9_]+)=/);
+      if (m && Object.prototype.hasOwnProperty.call(managed, m[1])) {
+        seenKeys.add(m[1]);
+        return `${m[1]}=${managed[m[1]]}`;
+      }
+      return line;
+    });
+  for (const [k, v] of Object.entries(managed)) {
+    if (!seenKeys.has(k)) merged.push(`${k}=${v}`);
+  }
+  fs.writeFileSync(envPath, merged.join("\n") + "\n", "utf8");
+  console.log("Incrementally updated local-only .env.local (gitignored).");
   console.log("\nALL LIVE BSC TESTNET DEPLOYMENT & FHE VERIFICATION CHECKS PASSED!");
   deployerSdk.terminate();
   demoSdk.terminate();

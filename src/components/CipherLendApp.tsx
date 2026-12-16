@@ -1,32 +1,17 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
-  LayoutDashboard,
-  Vault,
-  ShieldAlert,
-  FileCheck2,
-  Sun,
-  Moon,
-  Wallet,
-  RefreshCw,
-  Menu,
-  X,
-  Languages,
+  Blocks, FileCheck2, LayoutDashboard, LogOut, Moon, RefreshCw,
+  ShieldCheck, Sun, Vault, Wallet, X, EyeOff, LoaderCircle,
 } from "lucide-react";
 import type {
-  DecryptedVaultState,
-  Locale,
-  NavTab,
-  OnChainEventItem,
-  PositionApiResponse,
-  ProtocolApiResponse,
-  ThemeMode,
-  WalletMode,
+  DecryptedVaultState, Locale, NavTab, OnChainEventItem, PositionApiResponse,
+  ProtocolApiResponse, ThemeMode, WalletMode,
 } from "@/lib/types";
 import { DICT } from "@/lib/i18n";
-import { formatUsd6, shortAddress } from "@/lib/math";
+import { shortAddress } from "@/lib/math";
 import { connectMetaMaskBscTestnet, walletDecryptHandles } from "@/lib/browser-zama";
 import { BrandMark } from "./BrandAssets";
 import OverviewView from "./OverviewView";
@@ -35,409 +20,278 @@ const VaultView = dynamic(() => import("./VaultView"), { ssr: false });
 const LiquidationView = dynamic(() => import("./LiquidationView"), { ssr: false });
 const ComplianceView = dynamic(() => import("./ComplianceView"), { ssr: false });
 
+type Address = `0x${string}`;
+const tabs = [
+  ["overview", LayoutDashboard], ["vault", Vault], ["liquidation", ShieldCheck], ["compliance", FileCheck2],
+] as const;
+
+async function readJson<T>(path: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(path, { cache: "no-store", signal });
+  if (!response.ok) throw new Error("Request failed");
+  return response.json();
+}
+
 export default function CipherLendApp() {
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
   const [locale, setLocale] = useState<Locale>("en");
   const [theme, setTheme] = useState<ThemeMode>("dark");
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-
-  const [walletMode, setWalletMode] = useState<WalletMode>("demo");
-  const [connectedAddress, setConnectedAddress] = useState<`0x${string}` | null>(null);
+  const [account, setAccount] = useState<Address | null>(null);
+  const [connecting, setConnecting] = useState(false);
   const [walletError, setWalletError] = useState<string | null>(null);
-
-  const [protocol, setProtocol] = useState<ProtocolApiResponse | null>(null);
-  const [position, setPosition] = useState<PositionApiResponse | null>(null);
-  const [events, setEvents] = useState<OnChainEventItem[]>([]);
-  const [decrypted, setDecrypted] = useState<DecryptedVaultState | null>(null);
-  const [quickDecrypting, setQuickDecrypting] = useState(false);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [refreshing, setRefreshing] = useState<boolean>(false);
-
+  const zh = locale === "zh";
   const t = DICT[locale];
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-  }, [theme]);
-
-  const targetAddress =
-    walletMode === "metamask" && connectedAddress
-      ? connectedAddress
-      : protocol?.manifest?.demoParticipants?.healthyVaultBorrower || null;
-
-  const fetchAll = useCallback(
-    async (explicitTarget?: string | null) => {
-      setRefreshing(true);
-      try {
-        const [protoRes, evRes] = await Promise.all([
-          fetch("/api/protocol", { cache: "no-store" }),
-          fetch("/api/events", { cache: "no-store" }),
-        ]);
-
-        let protoData: ProtocolApiResponse | null = null;
-        if (protoRes.ok) {
-          protoData = (await protoRes.json()) as ProtocolApiResponse;
-          setProtocol(protoData);
-        }
-        if (evRes.ok) {
-          const evData = await evRes.json();
-          setEvents(evData.events || []);
-        }
-
-        const addrToQuery =
-          explicitTarget !== undefined
-            ? explicitTarget
-            : walletMode === "metamask" && connectedAddress
-            ? connectedAddress
-            : protoData?.manifest?.demoParticipants?.healthyVaultBorrower || null;
-
-        if (addrToQuery && protoData?.deployed) {
-          const posRes = await fetch(`/api/position?address=${addrToQuery}`, {
-            cache: "no-store",
-          });
-          if (posRes.ok) {
-            const posData = (await posRes.json()) as PositionApiResponse;
-            setPosition(posData);
-          }
-        }
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    },
-    [walletMode, connectedAddress]
-  );
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.lang = zh ? "zh-CN" : "en";
+  }, [theme, zh]);
 
   useEffect(() => {
-    fetchAll();
-  }, [fetchAll]);
+    const provider = window.ethereum;
+    if (!account || !provider?.on) return;
+    const reset = () => {
+      setAccount(null);
+      setActiveTab("overview");
+      setWalletError(zh ? "钱包或网络已切换，已隐藏仓位。请重新连接。" : "Wallet or network changed. Position hidden. Reconnect to continue.");
+    };
+    provider.on("accountsChanged", reset);
+    provider.on("chainChanged", reset);
+    provider.on("disconnect", reset);
+    return () => {
+      provider.removeListener("accountsChanged", reset);
+      provider.removeListener("chainChanged", reset);
+      provider.removeListener("disconnect", reset);
+    };
+  }, [account, zh]);
 
-  const handleQuickDecrypt = async () => {
-    setQuickDecrypting(true);
+  const toggleWallet = async () => {
     setWalletError(null);
+    if (account) {
+      setAccount(null);
+      setActiveTab("overview");
+      return;
+    }
+    setConnecting(true);
     try {
-      if (walletMode === "demo") {
+      setAccount((await connectMetaMaskBscTestnet()).address);
+    } catch (err) {
+      setWalletError(err instanceof Error ? err.message : "Wallet connection failed");
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const navigate = (id: NavTab) => {
+    setActiveTab(id);
+    window.scrollTo(0, 0);
+  };
+
+  return (
+    <>
+      <header className="masthead">
+        <div className="frame mast-inner">
+          <button className="brand" onClick={() => navigate("overview")}>
+            <BrandMark className="size-8" />CipherLend
+          </button>
+          <nav className="main-tabs" aria-label={zh ? "主导航" : "Main"}>
+            {tabs.map(([id, Icon]) => (
+              <button key={id} aria-current={activeTab === id ? "page" : undefined} onClick={() => navigate(id)}>
+                <Icon size={17} />{t.nav[id]}
+              </button>
+            ))}
+          </nav>
+          <div className="flex items-center gap-1 sm:gap-2">
+            <button className="utility" onClick={() => setLocale(zh ? "en" : "zh")} aria-label={zh ? "English" : "中文"}>
+              {zh ? "EN" : "中文"}
+            </button>
+            <button className="utility" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              aria-label={zh ? "切换主题" : "Toggle theme"}>
+              {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+            <button onClick={toggleWallet} disabled={connecting} className="wallet-button"
+              title={account ? (zh ? "切回演示模式" : "Return to demo") : "MetaMask"}>
+              {connecting ? <LoaderCircle size={16} className="animate-spin" /> : account ? <LogOut size={16} /> : <Wallet size={16} />}
+              {account ? shortAddress(account, 5, 3) : <><span className="hidden sm:inline">{t.common.connectWallet}</span><span className="sm:hidden">{zh ? "连接" : "Connect"}</span></>}
+            </button>
+          </div>
+        </div>
+      </header>
+      <main className="frame app-main">
+        {walletError && (
+          <div className="notice" role="alert">
+            {walletError}
+            <button onClick={() => setWalletError(null)} aria-label={zh ? "关闭" : "Dismiss"}><X size={16} /></button>
+          </div>
+        )}
+        {/* Isolate plaintext, proof requests and pending callbacks to a single wallet session. */}
+        <MarketSession key={account ?? "demo"} connectedAddress={account} locale={locale}
+          activeTab={activeTab} onNavigateVault={() => navigate("vault")} />
+      </main>
+    </>
+  );
+}
+
+function MarketSession({ connectedAddress, activeTab, locale, onNavigateVault }: {
+  connectedAddress: Address | null;
+  activeTab: NavTab;
+  locale: Locale;
+  onNavigateVault: () => void;
+}) {
+  const t = DICT[locale];
+  const zh = locale === "zh";
+  const walletMode: WalletMode = connectedAddress ? "metamask" : "demo";
+  const [protocol, setProtocol] = useState<ProtocolApiResponse | null>(null);
+  const [position, setPosition] = useState<PositionApiResponse | null>(null);
+  const [events, setEvents] = useState<OnChainEventItem[] | null>(null);
+  const [eventsFailed, setEventsFailed] = useState(false);
+  const [decrypted, setDecrypted] = useState<DecryptedVaultState | null>(null);
+  const [decrypting, setDecrypting] = useState<"borrower" | "auditor" | null>(null);
+  const [decryptError, setDecryptError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(true);
+  const [now, setNow] = useState(() => Date.now());
+  const session = useRef<AbortController | null>(null);
+  const revealVersion = useRef(0);
+
+  const hide = useCallback(() => {
+    revealVersion.current++;
+    setDecrypted(null);
+    setDecrypting(null);
+    setDecryptError(null);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    session.current?.abort();
+    const request = new AbortController();
+    session.current = request;
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(25_000)]);
+    hide();
+    setRefreshing(true);
+    setEventsFailed(false);
+    setEvents(null);
+    // A slow log provider must not delay the price, position or navigation.
+    void readJson<{ events: OnChainEventItem[] }>("/api/events", signal)
+      .then(data => { if (!request.signal.aborted) setEvents(data.events); })
+      .catch(() => { if (!request.signal.aborted) setEventsFailed(true); });
+    let next: ProtocolApiResponse | null = null;
+    let pos: PositionApiResponse | null = null;
+    try {
+      next = await readJson<ProtocolApiResponse>("/api/protocol", signal);
+      const target = connectedAddress ?? next.manifest?.demoParticipants.healthyVaultBorrower;
+      if (target && next.deployed && next.liveState) {
+        const result = await readJson<PositionApiResponse>(`/api/position?address=${target}`, signal);
+        if (result.address.toLowerCase() === target.toLowerCase()) pos = result;
+      }
+    } catch {
+      // Discard failed reads instead of retaining the previous snapshot.
+    } finally {
+      if (!request.signal.aborted) {
+        setPosition(pos);
+        setProtocol(next);
+        setNow(Date.now());
+        setRefreshing(false);
+      }
+    }
+  }, [connectedAddress, hide]);
+
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => {
+      clearInterval(timer);
+      session.current?.abort();
+    };
+  }, [refresh]);
+
+  const reveal = async (role: "borrower" | "auditor" = "borrower") => {
+    if (!position || !protocol?.addresses || refreshing || decrypting) return;
+    hide();
+    const ticket = revealVersion.current;
+    setDecrypting(role);
+    try {
+      const handles = position.position;
+      let balances: Pick<DecryptedVaultState, "collateralRaw" | "debtRaw" | "walletCWbnbRaw" | "walletCUsdcRaw">;
+      if (!connectedAddress) {
         const res = await fetch("/api/demo/decrypt", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ role: "borrower" }),
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role }),
+          signal: session.current?.signal, cache: "no-store",
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Decryption failed");
-        setDecrypted({
-          collateralRaw: BigInt(data.decrypted.collateralRaw),
-          debtRaw: BigInt(data.decrypted.debtRaw),
-          walletCWbnbRaw:
-            data.decrypted.walletCWbnbRaw !== null ? BigInt(data.decrypted.walletCWbnbRaw) : null,
-          walletCUsdcRaw:
-            data.decrypted.walletCUsdcRaw !== null ? BigInt(data.decrypted.walletCUsdcRaw) : null,
-          role: "borrower",
-          decryptedAt: Date.now(),
-        });
-      } else if (connectedAddress && protocol?.addresses && position) {
-        const out = await walletDecryptHandles({
-          account: connectedAddress,
-          items: [
-            { encryptedValue: position.position.collateralHandle, contractAddress: protocol.addresses.cipherLend },
-            { encryptedValue: position.position.debtHandle, contractAddress: protocol.addresses.cipherLend },
-          ],
-        });
-        setDecrypted({
-          collateralRaw: out[position.position.collateralHandle] ?? 0n,
-          debtRaw: out[position.position.debtHandle] ?? 0n,
-          walletCWbnbRaw: null,
-          walletCUsdcRaw: null,
-          role: "borrower",
-          decryptedAt: Date.now(),
-        });
+        if (data.borrowerAddress?.toLowerCase() !== position.address.toLowerCase() ||
+            data.handles?.collateralHandle !== handles.collateralHandle ||
+            data.handles?.debtHandle !== handles.debtHandle || data.role !== role) {
+          throw new Error(zh ? "演示仓位已变化，请刷新再解密。" : "Demo position changed. Refresh before revealing.");
+        }
+        const values = data.decrypted;
+        balances = {
+          collateralRaw: BigInt(values.collateralRaw), debtRaw: BigInt(values.debtRaw),
+          walletCWbnbRaw: values.walletCWbnbRaw === null ? null : BigInt(values.walletCWbnbRaw),
+          walletCUsdcRaw: values.walletCUsdcRaw === null ? null : BigInt(values.walletCUsdcRaw),
+        };
+      } else {
+        const contractAddress = protocol.addresses.cipherLend;
+        const out = await walletDecryptHandles({ account: connectedAddress, items: [
+          { encryptedValue: handles.collateralHandle, contractAddress },
+          { encryptedValue: handles.debtHandle, contractAddress },
+        ] });
+        balances = {
+          collateralRaw: out[handles.collateralHandle], debtRaw: out[handles.debtHandle],
+          walletCWbnbRaw: null, walletCUsdcRaw: null,
+        };
+        if (balances.collateralRaw == null || balances.debtRaw == null) throw new Error("Incomplete decryption");
       }
+      if (ticket === revealVersion.current) setDecrypted({ ...balances, role, decryptedAt: Date.now() });
     } catch (err) {
-      setWalletError(err instanceof Error ? err.message : "Decryption failed");
+      if (ticket === revealVersion.current) setDecryptError(err instanceof Error ? err.message : "Decryption failed");
     } finally {
-      setQuickDecrypting(false);
+      if (ticket === revealVersion.current) setDecrypting(null);
     }
   };
 
-  const handleConnectWallet = async () => {
-    setWalletError(null);
-    try {
-      const { address } = await connectMetaMaskBscTestnet();
-      setConnectedAddress(address);
-      setWalletMode("metamask");
-      setDecrypted(null);
-      await fetchAll(address);
-    } catch (err) {
-      setWalletError(err instanceof Error ? err.message : "Wallet connection failed");
-    }
-  };
-
-  const handleSwitchDemo = async () => {
-    setWalletError(null);
-    setWalletMode("demo");
-    setDecrypted(null);
-    const demoAddr = protocol?.manifest?.demoParticipants?.healthyVaultBorrower || null;
-    await fetchAll(demoAddr);
-  };
-
-  const navItems: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
-    { id: "overview", label: t.nav.overview, icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: "vault", label: t.nav.vault, icon: <Vault className="w-4 h-4" /> },
-    { id: "liquidation", label: t.nav.liquidation, icon: <ShieldAlert className="w-4 h-4" /> },
-    { id: "compliance", label: t.nav.compliance, icon: <FileCheck2 className="w-4 h-4" /> },
-  ];
-
-  const headerMeta: Record<NavTab, { title: string; sub: string }> = {
-    overview: { title: t.header.overviewTitle, sub: t.header.overviewSub },
-    vault: { title: t.header.vaultTitle, sub: t.header.vaultSub },
-    liquidation: { title: t.header.liquidationTitle, sub: t.header.liquidationSub },
-    compliance: { title: t.header.complianceTitle, sub: t.header.complianceSub },
-  };
-
-  const SidebarContent = (
-    <div className="flex flex-col h-full justify-between p-4">
-      <div>
-        <div className="flex items-center gap-2.5 px-1.5 pb-5 border-b border-[var(--border-subtle)]">
-          <BrandMark className="w-9 h-9 shrink-0" />
-          <div className="min-w-0">
-            <div className="text-sm font-bold tracking-tight flex items-center gap-1.5">
-              <span>CipherLend</span>
-              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]">
-                BNB
-              </span>
-            </div>
-            <div className="text-[11px] text-[var(--text-muted)] truncate">{t.brandSubtitle}</div>
-          </div>
-        </div>
-
-        <nav className="mt-4 space-y-1">
-          {navItems.map((item) => {
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => {
-                  setActiveTab(item.id);
-                  setMobileNavOpen(false);
-                }}
-                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium transition cursor-pointer ${
-                  active
-                    ? "bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] border border-[var(--accent-emerald)]/25"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] border border-transparent"
-                }`}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
-
-      <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
-        <div className="surface-elevated p-3 space-y-1.5 text-[11px]">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)] whitespace-nowrap">
-              <span className="w-2 h-2 rounded-full bg-[var(--accent-emerald)] shrink-0" />
-              {t.common.liveTestnet}
-            </span>
-            <span className="font-mono-num text-[10px] text-[var(--text-muted)] whitespace-nowrap">
-              Zama FHE
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-2 text-[var(--text-muted)] font-mono-num text-[10px]">
-            <span className="whitespace-nowrap">#{protocol?.blockNumber?.toLocaleString() ?? "—"}</span>
-            <span className="whitespace-nowrap">
-              {protocol?.liveState
-                ? `WBNB ${formatUsd6(protocol.liveState.collateralPriceUsd6, 0)}`
-                : "Syncing"}
-            </span>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px]">
-          <button
-            onClick={handleSwitchDemo}
-            className={`py-1.5 rounded-lg font-medium transition cursor-pointer ${
-              walletMode === "demo"
-                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
-                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            {t.common.sandboxVault}
-          </button>
-          <button
-            onClick={handleConnectWallet}
-            className={`py-1.5 rounded-lg font-medium transition cursor-pointer ${
-              walletMode === "metamask"
-                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
-                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            MetaMask
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-
+  const live = protocol?.liveState;
+  const stale = !!live && Math.floor(now / 1000) > live.lastOracleUpdate + live.maxOracleStaleness;
+  const readOnly = !connectedAddress && !protocol?.demoConfigured;
+  const common = { locale, protocol, position, walletMode, connectedAddress, onRefreshAll: refresh };
+  const titles = { overview: t.header.overviewTitle, vault: t.header.vaultTitle, liquidation: t.header.liquidationTitle, compliance: t.header.complianceTitle };
   return (
-    <div className="min-h-screen flex bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:fixed lg:inset-y-0 bg-[var(--bg-rail)] border-r border-[var(--border-subtle)] z-30">
-        {SidebarContent}
-      </aside>
-
-      {mobileNavOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
-            onClick={() => setMobileNavOpen(false)}
-          />
-          <div className="relative w-64 max-w-[80vw] bg-[var(--bg-rail)] border-r border-[var(--border-subtle)] z-10 h-full">
-            <button
-              onClick={() => setMobileNavOpen(false)}
-              className="absolute top-3 right-3 p-1.5 rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-elevated)]"
-              aria-label="Close navigation"
-            >
-              <X className="w-4 h-4" />
-            </button>
-            {SidebarContent}
-          </div>
+    <>
+      <div className="page-heading">
+        <div className="flex items-center gap-3 flex-wrap">
+          <h1>{titles[activeTab]}</h1>
+          <span className="network-tag"><span className="network-dot" />{t.common.liveTestnet}</span>
         </div>
-      )}
-
-      <div className="flex-1 flex flex-col lg:pl-60 min-w-0">
-        <header className="sticky top-0 z-20 h-16 px-3 sm:px-4 lg:px-7 bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <button
-              onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] shrink-0"
-              aria-label="Open menu"
-            >
-              <Menu className="w-4 h-4" />
-            </button>
-            <div className="min-w-0 flex-1">
-              <h1 className="text-sm sm:text-base font-semibold tracking-tight truncate">
-                {headerMeta[activeTab].title}
-              </h1>
-              <p className="hidden sm:block text-[11px] text-[var(--text-secondary)] truncate">
-                {headerMeta[activeTab].sub}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              onClick={() => fetchAll()}
-              disabled={refreshing}
-              className="hidden sm:inline-flex p-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
-              title={t.common.refresh}
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            </button>
-
-            <button
-              onClick={() => setLocale(locale === "en" ? "zh" : "en")}
-              className="px-2 sm:px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition cursor-pointer"
-              title="Toggle language"
-            >
-              <Languages className="w-3.5 h-3.5 hidden sm:inline" />
-              <span>{locale === "en" ? "中文" : "EN"}</span>
-            </button>
-
-            <button
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              className="p-1.5 sm:p-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
-              title="Toggle theme"
-            >
-              {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            </button>
-
-            <button
-              onClick={handleConnectWallet}
-              className="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-[var(--accent-emerald)] transition inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Wallet className="w-3.5 h-3.5 text-[var(--accent-emerald)] shrink-0" />
-              <span className="font-mono-num hidden sm:inline">
-                {walletMode === "metamask" && connectedAddress
-                  ? shortAddress(connectedAddress)
-                  : targetAddress
-                  ? shortAddress(targetAddress, 6, 4)
-                  : t.common.connectWallet}
-              </span>
-              <span className="font-mono-num sm:hidden">
-                {walletMode === "metamask" && connectedAddress
-                  ? shortAddress(connectedAddress, 4, 3)
-                  : locale === "zh"
-                  ? "体验"
-                  : "Vault"}
-              </span>
-            </button>
-          </div>
-        </header>
-
-        {walletError && (
-          <div className="mx-4 lg:mx-7 mt-4 px-4 py-2.5 rounded-xl bg-[var(--accent-danger-soft)] border border-[var(--accent-danger)]/35 text-xs text-[var(--text-primary)] flex items-center justify-between">
-            <span>{walletError}</span>
-            <button onClick={() => setWalletError(null)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        <main className="flex-1 p-4 lg:p-7 max-w-[1440px] w-full mx-auto">
-          {loading ? (
-            <div className="surface-card p-12 text-center text-xs text-[var(--text-secondary)]">
-              {t.common.loading}
-            </div>
-          ) : activeTab === "overview" ? (
-            <OverviewView
-              locale={locale}
-              protocol={protocol}
-              position={position}
-              events={events}
-              walletMode={walletMode}
-              decrypted={decrypted}
-              onQuickDecrypt={handleQuickDecrypt}
-              decrypting={quickDecrypting}
-              onNavigateVault={() => setActiveTab("vault")}
-            />
-          ) : activeTab === "vault" ? (
-            <VaultView
-              locale={locale}
-              protocol={protocol}
-              position={position}
-              walletMode={walletMode}
-              connectedAddress={connectedAddress}
-              decrypted={decrypted}
-              onSetDecrypted={setDecrypted}
-              onRefreshAll={async () => {
-                await fetchAll();
-              }}
-            />
-          ) : activeTab === "liquidation" ? (
-            <LiquidationView
-              locale={locale}
-              protocol={protocol}
-              position={position}
-              walletMode={walletMode}
-              connectedAddress={connectedAddress}
-              onRefreshAll={async () => {
-                await fetchAll();
-              }}
-            />
-          ) : (
-            <ComplianceView
-              locale={locale}
-              protocol={protocol}
-              position={position}
-              walletMode={walletMode}
-              connectedAddress={connectedAddress}
-              onRefreshAll={async () => {
-                await fetchAll();
-              }}
-            />
-          )}
-        </main>
+        <div className="flex items-center gap-3 text-xs text-[var(--text-secondary)]">
+          {protocol && <span className="hidden sm:flex gap-1.5 items-center tabular-nums"><Blocks size={15} />#{protocol.blockNumber.toLocaleString("en-US")}</span>}
+          {decrypted && <button className="utility gap-1.5" onClick={hide} aria-label={zh ? "隐藏仓位" : "Hide position"}><EyeOff size={16} /><span className="hidden sm:inline">{zh ? "隐藏仓位" : "Hide"}</span></button>}
+          <button onClick={refresh} disabled={refreshing} className="utility bordered" title={t.common.refresh} aria-label={t.common.refresh}>
+            <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
+          </button>
+        </div>
       </div>
-    </div>
+      {decryptError && <div role="alert" className="notice">{decryptError}<button onClick={hide} aria-label={zh ? "关闭" : "Dismiss"}><X size={16} /></button></div>}
+      {!live || !protocol?.deployed ? (
+        refreshing ? <div role="status" className="loading-market"><LoaderCircle className="animate-spin" size={20} />{t.common.loading}</div>
+        : <div role="alert" className="notice">{zh ? "未能读取测试网合约，暂无市场数据。" : "Testnet contracts unavailable. Market data could not be loaded."}
+          <button onClick={refresh}>{t.common.refresh}</button></div>
+      ) : (
+        <>
+          {!position && <div className="notice" role="alert">{zh ? "仓位同步失败，请刷新。" : "Position unavailable. Refresh to retry."}</div>}
+          {activeTab !== "overview" && readOnly && <div className="notice">{zh ? "当前演示为只读模式。连接钱包即可使用个人测试仓位。" : "Read-only demo. Connect a wallet to use your own testnet position."}</div>}
+          {live.paused && <div className="notice">{zh ? "协议暂停中，仍可还款。" : "Protocol paused. Repayment remains available."}</div>}
+          {stale && <div className="notice">{zh ? "预言机报价已过期，借款、提取与清算暂停。" : "Oracle price expired. Borrowing, withdrawals and liquidation are unavailable."}</div>}
+          {activeTab === "overview" ? (
+            <OverviewView {...common} events={events} eventsFailed={eventsFailed} decrypted={decrypted}
+              decrypting={!!decrypting} onQuickDecrypt={reveal} onHide={hide}
+              onNavigateVault={onNavigateVault} refreshing={refreshing} />
+          ) : activeTab === "vault" ? (
+            <VaultView {...common} decrypted={decrypted} onReveal={reveal} decryptBusy={decrypting} stale={stale} refreshing={refreshing} />
+          ) : activeTab === "liquidation" ? (
+            <LiquidationView {...common} />
+          ) : (
+            <ComplianceView {...common} />
+          )}
+        </>
+      )}
+    </>
   );
 }

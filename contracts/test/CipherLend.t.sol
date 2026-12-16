@@ -727,4 +727,161 @@ contract CipherLendTest is TestFhevm {
         emit log_named_uint("liquidation_tx_hcu", liqTxHcu);
         emit log_named_uint("liquidation_depth_hcu", liqDepthHcu);
     }
+
+    // -------------------------------------------------------------------------
+    // 7. C1 Dust-Rounding Non-Loss Guard & C2 Combined Risk Parameter Bounds
+    // -------------------------------------------------------------------------
+
+    function test_TwoRoundResidualLiquidationDoesNotChargeForZeroCollateral() public {
+        _depositCollateral(alice, 2e6);
+        _borrow(alice, 800e6);
+
+        vm.prank(owner);
+        lend.updatePrice(300_000_000);
+
+        // Round 1: Liquidator covers max coverable ($571.428571) and seizes 1.999999 cWBNB
+        LibForgeFhevmHCU.resetHCU();
+        vm.prank(liquidator);
+        ebool handle1 = lend.requestLiquidationCheck(alice);
+        (bool underwater1, bytes memory proof1) = decryptPublicWithSignatures(handle1);
+        assertTrue(underwater1);
+
+        (externalEuint64 encRepay1, bytes memory inProof1) = encryptUint64(800e6, address(lend), liquidator);
+        vm.prank(liquidator);
+        lend.executeLiquidation(alice, encRepay1, inProof1, underwater1, proof1);
+
+        uint64 liqUsdcAfterR1 = decrypt(cUsdc.confidentialBalanceOf(liquidator), address(cUsdc), LIQUIDATOR_PK);
+        uint64 liqWbnbAfterR1 = decrypt(cWbnb.confidentialBalanceOf(liquidator), address(cWbnb), LIQUIDATOR_PK);
+        (uint64 aliceColAfterR1, uint64 aliceDebtAfterR1) = _userPosition(alice, ALICE_PK);
+        assertEq(aliceColAfterR1, 1, "expected 1 micro-unit residual collateral");
+        assertGt(aliceDebtAfterR1, 0, "expected remaining bad debt");
+
+        // Round 2: Residual 0.000001 cWBNB rounds seizure to 0 -> MUST charge 0 cUSDC!
+        LibForgeFhevmHCU.resetHCU();
+        vm.prank(liquidator);
+        ebool handle2 = lend.requestLiquidationCheck(alice);
+        (bool underwater2, bytes memory proof2) = decryptPublicWithSignatures(handle2);
+        assertTrue(underwater2);
+
+        (externalEuint64 encRepay2, bytes memory inProof2) = encryptUint64(800e6, address(lend), liquidator);
+        vm.prank(liquidator);
+        lend.executeLiquidation(alice, encRepay2, inProof2, underwater2, proof2);
+
+        uint64 liqUsdcAfterR2 = decrypt(cUsdc.confidentialBalanceOf(liquidator), address(cUsdc), LIQUIDATOR_PK);
+        uint64 liqWbnbAfterR2 = decrypt(cWbnb.confidentialBalanceOf(liquidator), address(cWbnb), LIQUIDATOR_PK);
+        (uint64 aliceColAfterR2, uint64 aliceDebtAfterR2) = _userPosition(alice, ALICE_PK);
+
+        assertEq(liqUsdcAfterR2, liqUsdcAfterR1, "C1: liquidator must pay 0 when seizure rounds to 0");
+        assertEq(liqWbnbAfterR2, liqWbnbAfterR1, "C1: liquidator receives 0 collateral");
+        assertEq(aliceColAfterR2, aliceColAfterR1, "C1: residual dust collateral unchanged");
+        assertEq(aliceDebtAfterR2, aliceDebtAfterR1, "C1: borrower debt must not decrease without collateral transfer");
+    }
+
+    function test_ZeroBonusAndSmallNonZeroSeizureEnforcesValueNonLoss() public {
+        // Set 0% liquidation bonus (75% LTV, 85% liq threshold, 0% bonus)
+        vm.prank(owner);
+        lend.setRiskParams(7_500, 8_500, 0);
+
+        _depositCollateral(alice, 2e6);
+        _borrow(alice, 800e6);
+
+        // Drop price to $450 (LTV = 88.89% > 85%)
+        vm.prank(owner);
+        lend.updatePrice(450_000_000);
+
+        // Request 600 micro-cUSDC ($0.000600) -> floor(600 / 450) = 1 micro-cWBNB ($0.000450 < $0.000600!)
+        // Non-loss guard MUST block this under-valued non-zero seizure and settle 0!
+        LibForgeFhevmHCU.resetHCU();
+        vm.prank(liquidator);
+        ebool h1 = lend.requestLiquidationCheck(alice);
+        (bool u1, bytes memory p1) = decryptPublicWithSignatures(h1);
+        assertTrue(u1);
+
+        (externalEuint64 encSmall, bytes memory inSmall) = encryptUint64(600, address(lend), liquidator);
+        vm.prank(liquidator);
+        lend.executeLiquidation(alice, encSmall, inSmall, u1, p1);
+
+        uint64 liqUsdc1 = decrypt(cUsdc.confidentialBalanceOf(liquidator), address(cUsdc), LIQUIDATOR_PK);
+        uint64 liqWbnb1 = decrypt(cWbnb.confidentialBalanceOf(liquidator), address(cWbnb), LIQUIDATOR_PK);
+        assertEq(liqUsdc1, 5_000e6, "under-valued small seizure must settle 0");
+        assertEq(liqWbnb1, 0, "under-valued small seizure must transfer 0 collateral");
+
+        // Now request exact multiple: 450_000_000 ($450) -> seizes 1_000_000 (1.0 cWBNB = $450 >= $450) -> SUCCEEDS!
+        // Wait: Q40 floor(450e6 * floor(1e6*2^40/450e6) / 2^40) = 999_999 ($449.99955 < $450) at 0% bonus,
+        // whereas with 1 bps (0.01%) bonus or 900 micro-cUSDC at $450 (exact divisor $450? Try $500 = power of 5 & 2!):
+        // At $500? Even better: set bonus = 500 bps (5%) and check 1_000 micro-cUSDC at $450 -> seizes 2 ($900 < $1000 -> 0) vs 900 -> seizes 2 ($900 >= $900 -> PASS)!
+        vm.prank(owner);
+        lend.setRiskParams(7_500, 8_250, 500);
+
+        LibForgeFhevmHCU.resetHCU();
+        vm.prank(liquidator);
+        ebool h2 = lend.requestLiquidationCheck(alice);
+        (bool u2, bytes memory p2) = decryptPublicWithSignatures(h2);
+        assertTrue(u2);
+
+        (externalEuint64 encExact, bytes memory inExact) = encryptUint64(900, address(lend), liquidator);
+        vm.prank(liquidator);
+        lend.executeLiquidation(alice, encExact, inExact, u2, p2);
+
+        uint64 liqUsdc2 = decrypt(cUsdc.confidentialBalanceOf(liquidator), address(cUsdc), LIQUIDATOR_PK);
+        uint64 liqWbnb2 = decrypt(cWbnb.confidentialBalanceOf(liquidator), address(cWbnb), LIQUIDATOR_PK);
+        assertEq(liqUsdc2, 5_000e6 - 900, "exact non-loss small liquidation must succeed");
+        assertEq(liqWbnb2, 2, "2 micro-cWBNB ($0.000900) >= $0.000900 repaid");
+    }
+
+    function test_ExtremePriceLiquidationPassesNonLossGuard() public {
+        // Test $1,000,000 collateral price (MAX_ORACLE_PRICE_USD6)
+        vm.prank(owner);
+        lend.updatePrice(1_000_000_000_000); // $1,000,000 per cWBNB
+
+        // Deposit 0.002 cWBNB ($2,000) and borrow 1,400 cUSDC (70% LTV)
+        _depositCollateral(alice, 2_000);
+        _borrow(alice, 1_400e6);
+
+        // Drop to $800,000 -> 0.002 cWBNB = $1,600, 1400/1600 = 87.5% > 82.5%
+        vm.prank(owner);
+        lend.updatePrice(800_000_000_000);
+
+        LibForgeFhevmHCU.resetHCU();
+        vm.prank(liquidator);
+        ebool h = lend.requestLiquidationCheck(alice);
+        (bool u, bytes memory p) = decryptPublicWithSignatures(h);
+        assertTrue(u);
+
+        (externalEuint64 encRepay, bytes memory inProof) = encryptUint64(1_400e6, address(lend), liquidator);
+        vm.prank(liquidator);
+        lend.executeLiquidation(alice, encRepay, inProof, u, p);
+
+        uint64 liqWbnb = decrypt(cWbnb.confidentialBalanceOf(liquidator), address(cWbnb), LIQUIDATOR_PK);
+        uint64 liqUsdc = decrypt(cUsdc.confidentialBalanceOf(liquidator), address(cUsdc), LIQUIDATOR_PK);
+        uint64 repaid = 5_000e6 - liqUsdc;
+        assertGt(repaid, 0, "extreme-price liquidation should execute");
+        assertGe(uint256(liqWbnb) * 800_000_000_000, uint256(repaid) * 1_000_000, "non-loss invariant must hold");
+    }
+
+    function test_RiskParamsCombinedProductBoundEnforced() public {
+        // 95% liq threshold * 115% bonus factor = 109.25% > 100% -> MUST REVERT in constructor & setter!
+        vm.prank(owner);
+        vm.expectRevert(CipherLend.InvalidRiskParameters.selector);
+        lend.setRiskParams(7_500, 9_500, 1_500);
+
+        vm.prank(owner);
+        vm.expectRevert(CipherLend.InvalidRiskParameters.selector);
+        new CipherLend(
+            address(cWbnb),
+            address(cUsdc),
+            INITIAL_WBNB_PRICE,
+            7_500,
+            9_500,
+            1_500,
+            MAX_STALENESS,
+            owner
+        );
+
+        // 90% * 110% = 99% <= 100% -> VALID!
+        vm.prank(owner);
+        lend.setRiskParams(7_500, 9_000, 1_000);
+        assertEq(lend.liquidationThresholdBps(), 9_000);
+        assertEq(lend.liquidationBonusBps(), 1_000);
+    }
 }
