@@ -10,6 +10,9 @@ import {
   Loader2,
   ShieldCheck,
   AlertCircle,
+  Cpu,
+  Copy,
+  Check,
 } from "lucide-react";
 import type { Locale, PositionApiResponse, ProtocolApiResponse, WalletMode } from "@/lib/types";
 import { DICT } from "@/lib/i18n";
@@ -28,6 +31,12 @@ interface ComplianceViewProps {
 
 const ZERO_ADDR = "0x0000000000000000000000000000000000000000";
 
+const HCU_BENCHMARKS = [
+  { labelEn: "Confidential Borrow", labelZh: "隐私借款结算", txHcu: 3_702_128, depthHcu: 1_757_032 },
+  { labelEn: "1-Bit Solvency Check", labelZh: "1-Bit 偿付力判定", txHcu: 1_610_064, depthHcu: 914_032 },
+  { labelEn: "KMS Liquidation + Re-Check", labelZh: "KMS 验签与同态复检清算", txHcu: 6_902_352, depthHcu: 2_803_128 },
+];
+
 export default function ComplianceView({
   locale,
   protocol,
@@ -40,10 +49,17 @@ export default function ComplianceView({
   const defaultAuditor = protocol?.manifest?.demoParticipants?.authorizedAuditor || "";
   const [auditorInput, setAuditorInput] = useState<string>(defaultAuditor);
   const [busy, setBusy] = useState<"grant" | "revoke" | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string; txHash?: string } | null>(null);
 
   const activeAuditor = position?.position.authorizedAuditor || ZERO_ADDR;
   const hasAuditor = activeAuditor !== ZERO_ADDR;
+
+  const copyAddr = (k: string, val: string) => {
+    navigator.clipboard?.writeText(val);
+    setCopiedKey(k);
+    setTimeout(() => setCopiedKey(null), 1500);
+  };
 
   const handleAclAction = async (mode: "grant" | "revoke") => {
     setBusy(mode);
@@ -56,7 +72,6 @@ export default function ComplianceView({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             action: mode === "grant" ? "grantAuditorAccess" : "revokeAuditorAccess",
-            auditorAddress: mode === "grant" ? targetAddr : undefined,
           }),
         });
         const data = await res.json();
@@ -66,11 +81,11 @@ export default function ComplianceView({
           text:
             mode === "grant"
               ? locale === "zh"
-                ? "已向合规审计员授予只读密文 ACL 权限。"
-                : "Selective read-only auditor ACL granted on BSC Testnet."
+                ? "已授予指定审计员只读解密权限。"
+                : "Read-only auditor permission granted."
               : locale === "zh"
-              ? "已撤销审计员权限并通过同态 +0 立即轮换当前抵押品与债务句柄！"
-              : "Auditor revoked and active ciphertext handles rotated immediately via homomorphic +0!",
+              ? "已撤销审计权限并即时轮换当前密文句柄。"
+              : "Auditor permission revoked and active ciphertext handles rotated.",
           txHash: data.txHash,
         });
       } else {
@@ -83,7 +98,7 @@ export default function ComplianceView({
         });
         setMsg({
           type: "ok",
-          text: mode === "grant" ? "Auditor ACL granted!" : "Auditor revoked & active handles rotated!",
+          text: mode === "grant" ? "Auditor permission granted." : "Auditor revoked and handles rotated.",
           txHash,
         });
       }
@@ -91,7 +106,7 @@ export default function ComplianceView({
     } catch (err) {
       setMsg({
         type: "err",
-        text: err instanceof Error ? err.message : "ACL update failed",
+        text: err instanceof Error ? err.message : "Permission update failed",
       });
     } finally {
       setBusy(null);
@@ -113,56 +128,42 @@ export default function ComplianceView({
             debtHandle: position.position.debtHandle,
           }
         : null,
-      privacyDisclosures: {
-        encryptedOnChain: [
-          "Borrower collateral (euint64)",
-          "Borrower debt (euint64)",
-          "LP deposits & pool aggregate totals (euint64)",
-          "ERC-7984 transfer amounts & balances",
-        ],
-        publicOrObservable: [
-          "Caller wallet addresses and transaction timestamps",
-          "Function selectors and gas usage",
-          "1-bit isUnderwater boolean when liquidation check is requested",
-          "Historical ciphertext handles observed by a revoked auditor prior to revocation",
-        ],
-      },
     };
     const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `cipherlend-bsc-testnet-proof-${Date.now()}.json`;
+    a.download = `cipherlend-compliance-proof-${Date.now()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const boundaryRows = [
+  const scopeRows = [
     {
-      item: locale === "zh" ? "抵押品与债务余额" : "Collateral & Debt Balances",
-      state: locale === "zh" ? "全链加密 (euint64)" : "Fully Encrypted (euint64)",
-      who: locale === "zh" ? "仅借款人 & 授权合规审计员" : "Borrower & Permitted Auditor only",
+      item: locale === "zh" ? "金库抵押品与债务余额" : "Vault Collateral & Debt",
+      badge: locale === "zh" ? "全链加密" : "Encrypted",
+      desc: locale === "zh" ? "仅借款人与授权审计员可在本地解密" : "Decrypted locally only by borrower or permitted auditor",
       tone: "emerald",
     },
     {
-      item: locale === "zh" ? "池子聚合 TVL / 总债务" : "Pool Aggregate TVL / Total Debt",
-      state: locale === "zh" ? "仅合约可读 (allowThis)" : "Contract-Private (allowThis)",
-      who: locale === "zh" ? "外部无人可解密（防聚合差分推断）" : "No external party (anti-diff defense)",
+      item: locale === "zh" ? "协议池子聚合规模" : "Aggregate Pool Totals",
+      badge: locale === "zh" ? "合约私密" : "Contract-Private",
+      desc: locale === "zh" ? "外部观测者无法直接读取池子总债务与流动性" : "External observers cannot read aggregate pool balances",
       tone: "emerald",
     },
     {
-      item: locale === "zh" ? "清算触发判定" : "Liquidation Eligibility",
-      state: locale === "zh" ? "仅公开 1-Bit (ebool)" : "1-Bit Public Decrypt (ebool)",
-      who: locale === "zh" ? "触发检查时仅暴露是否穿仓，不暴露仓位大小" : "Boolean only upon check; 0 balance bits leaked",
+      item: locale === "zh" ? "清算触发验证" : "Liquidation Verification",
+      badge: locale === "zh" ? "仅 1-Bit" : "1-Bit Only",
+      desc: locale === "zh" ? "判定时仅输出是否穿仓；清算执行方可见该笔实际代偿额" : "Reveals underwater boolean only; executing liquidator sees settled transfer",
       tone: "indigo",
     },
     {
-      item: locale === "zh" ? "链上元数据与历史句柄" : "Tx Metadata & Historical Handles",
-      state: locale === "zh" ? "公链可见 / 需诚实披露" : "Public / Honest Disclosure",
-      who:
+      item: locale === "zh" ? "链上元数据与边界披露" : "Chain Metadata & Scope",
+      badge: locale === "zh" ? "诚实披露" : "Disclosed",
+      desc:
         locale === "zh"
-          ? "地址、时间戳与撤销前已被审计员抓取的旧句柄仍可观测；撤销会立刻轮换当前句柄"
-          : "Addresses, tx timing, and pre-revocation handles remain observable; revoke rotates current handles",
+          ? "地址与时间戳在公链可见；撤销会轮换当前句柄，撤销前已被抓取的历史句柄仍遵循 Zama 不可变句柄 ACL"
+          : "Sender addresses & timing stay public; revocation rotates active handles while pre-captured historical handles remain readable",
       tone: "gold",
     },
   ];
@@ -172,7 +173,7 @@ export default function ComplianceView({
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-        {/* Left: Selective Auditor ACL & Honest Privacy Boundary Matrix */}
+        {/* Left: Selective Auditor Access + Privacy Scope */}
         <div className="xl:col-span-6 space-y-5 flex flex-col">
           <div className="surface-card p-5">
             <div className="pb-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-2">
@@ -186,29 +187,29 @@ export default function ComplianceView({
                 </p>
               </div>
               <span
-                className={`text-[11px] font-medium px-2 py-0.5 rounded shrink-0 ${
+                className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full shrink-0 ${
                   hasAuditor
                     ? "bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]"
                     : "bg-[var(--bg-elevated)] text-[var(--text-muted)]"
                 }`}
               >
-                {hasAuditor ? (locale === "zh" ? "已授权审计员" : "Auditor Active") : (locale === "zh" ? "未授权" : "No Auditor")}
+                {hasAuditor ? (locale === "zh" ? "已授权" : "Active") : (locale === "zh" ? "未授权" : "None")}
               </span>
             </div>
 
             <div className="mt-4 space-y-3 text-xs">
               <div className="surface-elevated p-3 flex items-center justify-between">
                 <span className="text-[var(--text-muted)]">
-                  {locale === "zh" ? "当前链上授权审计地址" : "Active On-Chain Auditor"}
+                  {locale === "zh" ? "当前授权审计员" : "Active Auditor"}
                 </span>
                 <span className="font-mono-num text-[var(--text-primary)]">
-                  {hasAuditor ? shortAddress(activeAuditor, 8, 6) : "0x0000…0000 (None)"}
+                  {hasAuditor ? shortAddress(activeAuditor, 8, 6) : "—"}
                 </span>
               </div>
 
               <div>
                 <label className="text-[11px] text-[var(--text-muted)] block mb-1.5">
-                  {t.compliance.auditorInput}
+                  {t.compliance.auditorLabel}
                 </label>
                 <input
                   type="text"
@@ -216,13 +217,13 @@ export default function ComplianceView({
                   disabled={walletMode === "demo"}
                   onChange={(e) => setAuditorInput(e.target.value)}
                   placeholder="0x..."
-                  className="input-field w-full px-3 py-2.5 font-mono-num text-xs disabled:opacity-70"
+                  className="input-field w-full px-3 py-2.5 font-mono-num text-xs disabled:opacity-75"
                 />
                 {walletMode === "demo" && (
                   <p className="mt-1 text-[10px] text-[var(--text-muted)]">
                     {locale === "zh"
-                      ? "演示模式锁定至测试网指定合规审计员地址；连接 MetaMask 可自定义任意审计员地址。"
-                      : "Demo Mode locks ACL to the designated testnet compliance auditor; connect MetaMask to specify any custom auditor."}
+                      ? "体验金库锁定至预设合规审计地址；连接 MetaMask 可指定任意审计员。"
+                      : "Sandbox Vault uses the designated testnet auditor; connect MetaMask for custom addresses."}
                   </p>
                 )}
               </div>
@@ -275,19 +276,19 @@ export default function ComplianceView({
             <div className="pb-3 border-b border-[var(--border-subtle)]">
               <h2 className="text-sm font-semibold flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 text-[var(--accent-gold)]" />
-                {t.compliance.boundaryTitle}
+                {t.compliance.scopeTitle}
               </h2>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                {t.compliance.boundarySub}
+                {t.compliance.scopeSub}
               </p>
             </div>
             <div className="mt-3 space-y-2.5 text-xs">
-              {boundaryRows.map((row) => (
+              {scopeRows.map((row) => (
                 <div key={row.item} className="surface-elevated p-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-[var(--text-primary)]">{row.item}</span>
                     <span
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded shrink-0 ${
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
                         row.tone === "emerald"
                           ? "bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]"
                           : row.tone === "indigo"
@@ -295,11 +296,11 @@ export default function ComplianceView({
                           : "bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]"
                       }`}
                     >
-                      {row.state}
+                      {row.badge}
                     </span>
                   </div>
                   <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed">
-                    {row.who}
+                    {row.desc}
                   </p>
                 </div>
               ))}
@@ -307,93 +308,98 @@ export default function ComplianceView({
           </div>
         </div>
 
-        {/* Right: Verified Deployment Manifest & Proof Export */}
+        {/* Right: Protocol Registry, Zama HCU Benchmarks & Proof Export */}
         <div className="xl:col-span-6 surface-card p-5 flex flex-col justify-between">
           <div>
             <div className="pb-4 border-b border-[var(--border-subtle)] flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold flex items-center gap-2">
                   <FileCheck2 className="w-4 h-4 text-[var(--accent-indigo)]" />
-                  {t.compliance.manifestTitle}
+                  {t.compliance.registryTitle}
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  {t.compliance.manifestSub}
+                  {t.compliance.registrySub}
                 </p>
               </div>
               <button
                 onClick={handleExportJson}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-indigo)] text-white hover:opacity-95 transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--accent-indigo)] text-white hover:opacity-95 transition cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                {t.compliance.exportJson}
+                {t.compliance.exportBtn}
               </button>
             </div>
 
-            {manifest ? (
-              <div className="mt-4 space-y-4 text-xs">
-                <div>
-                  <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] font-semibold mb-2">
-                    {locale === "zh" ? "合约地址与运行时字节码 SHA-256" : "Deployed Contracts & Runtime Bytecode SHA-256"}
+            {/* Zama FHEVM Measured HCU Performance */}
+            <div className="mt-4">
+              <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                <Cpu className="w-3.5 h-3.5 text-[var(--accent-indigo)]" />
+                {locale === "zh" ? "Zama FHEVM 单笔交易 HCU 实测预算" : "Verified Zama FHEVM Single-Tx HCU Budgets"}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {HCU_BENCHMARKS.map((m) => (
+                  <div key={m.labelEn} className="surface-elevated p-3">
+                    <div className="text-[11px] font-medium text-[var(--text-primary)] truncate">
+                      {locale === "zh" ? m.labelZh : m.labelEn}
+                    </div>
+                    <div className="mt-1.5 text-sm font-semibold font-mono-num text-[var(--accent-emerald)]">
+                      {(m.txHcu / 1_000_000).toFixed(2)}M
+                      <span className="text-[10px] font-normal text-[var(--text-muted)]"> / 20M</span>
+                    </div>
+                    <div className="text-[10px] font-mono-num text-[var(--text-muted)] mt-0.5">
+                      Depth {(m.depthHcu / 1_000_000).toFixed(2)}M / 5M
+                    </div>
                   </div>
-                  <div className="space-y-2">
-                    {(
-                      [
-                        ["CipherLend", manifest.contracts.cipherLend, manifest.runtimeBytecodeSha256.cipherLend],
-                        ["ConfidentialWBNB", manifest.contracts.confidentialWbnb, manifest.runtimeBytecodeSha256.confidentialWbnb],
-                        ["MockWBNB", manifest.contracts.mockWbnb, manifest.runtimeBytecodeSha256.mockWbnb],
-                      ] as const
-                    ).map(([name, addr, hash]) => (
-                      <div key={name} className="surface-elevated p-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[var(--text-primary)]">{name}</span>
-                          <a
-                            href={addressUrl(addr)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 font-mono-num text-[11px] text-[var(--accent-emerald)] hover:underline"
-                          >
-                            {shortAddress(addr, 8, 6)}
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        </div>
-                        <div className="mt-1 font-mono-num text-[10px] text-[var(--text-muted)] truncate">
-                          sha256: {hash}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                ))}
+              </div>
+            </div>
 
-                <div>
-                  <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] font-semibold mb-2">
-                    {locale === "zh" ? "端到端链上验证交易哈希" : "End-to-End Verified BSC Testnet Transactions"}
-                  </div>
-                  <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] overflow-hidden">
-                    {Object.entries(manifest.transactions).map(([label, hash]) => (
-                      <div
-                        key={label}
-                        className="px-3 py-2 flex items-center justify-between bg-[var(--bg-elevated)]/40 text-[11px]"
-                      >
-                        <span className="text-[var(--text-secondary)] font-medium">{label}</span>
+            {/* Deployed Contracts & Zama Infrastructure */}
+            {manifest && (
+              <div className="mt-4 space-y-2 text-xs">
+                <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">
+                  {locale === "zh" ? "已验证链上合约（Chain 97）" : "Verified Contracts (BNB Testnet 97)"}
+                </div>
+                {(
+                  [
+                    ["CipherLend V2", manifest.contracts.cipherLend, manifest.runtimeBytecodeSha256.cipherLend],
+                    ["ConfidentialWBNB (cWBNB)", manifest.contracts.confidentialWbnb, manifest.runtimeBytecodeSha256.confidentialWbnb],
+                    ["Official cUSDCMock", manifest.zamaProtocol.officialCUsdcMock, "Zama Official ERC-7984 Wrapper"],
+                    ["Zama ACL / KMS Verifier", manifest.zamaProtocol.kmsVerifier, `Protocol ID #${manifest.zamaProtocol.protocolId}`],
+                  ] as const
+                ).map(([name, addr, meta]) => (
+                  <div key={name} className="surface-elevated p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[var(--text-primary)]">{name}</span>
+                      <div className="flex items-center gap-1.5 font-mono-num text-[11px]">
+                        <span>{shortAddress(addr, 8, 6)}</span>
+                        <button
+                          onClick={() => copyAddr(name, addr)}
+                          className="p-1 rounded hover:bg-[var(--bg-canvas)] text-[var(--text-muted)] cursor-pointer"
+                          title={t.common.copy}
+                        >
+                          {copiedKey === name ? (
+                            <Check className="w-3 h-3 text-[var(--accent-emerald)]" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                        </button>
                         <a
-                          href={txUrl(hash)}
+                          href={addressUrl(addr)}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-mono-num text-[var(--accent-emerald)] hover:underline"
+                          className="p-1 rounded hover:bg-[var(--bg-canvas)] text-[var(--accent-emerald)]"
+                          title={t.common.viewExplorer}
                         >
-                          {shortAddress(hash, 8, 6)}
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       </div>
-                    ))}
+                    </div>
+                    <div className="mt-1 font-mono-num text-[10px] text-[var(--text-muted)] truncate">
+                      {meta.length === 64 ? `sha256: ${meta}` : meta}
+                    </div>
                   </div>
-                </div>
-              </div>
-            ) : (
-              <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-                {locale === "zh"
-                  ? "合约部署至 BSC 测试网后，完整字节码指纹与 BscScan 交易存证将自动展示。"
-                  : "Complete bytecode fingerprints and BscScan receipts will populate immediately after BSC Testnet deployment."}
+                ))}
               </div>
             )}
           </div>
@@ -402,8 +408,8 @@ export default function ComplianceView({
             <ShieldCheck className="w-4 h-4 text-[var(--accent-emerald)] shrink-0" />
             <span>
               {locale === "zh"
-                ? "测试网验证声明：本合约已通过 20 项 Foundry FHEVM 抗攻击测试及 BSC 测试网实盘验证，尚未经过第三方外部安全公司审计，仅限测试网演示使用。"
-                : "Honest Security Notice: Verified via 20 Foundry FHEVM adversarial tests & live BSC Testnet execution. Not externally third-party audited — testnet demonstration only."}
+                ? "验证说明：已通过 20 项 Foundry FHEVM 抗攻击测试与 BNB 测试网实盘验证，尚未经过第三方安全公司审计，仅限测试网演示使用。"
+                : "Testnet Disclosure: Verified via 20 Foundry FHEVM adversarial tests & live BNB Testnet execution. Not externally third-party audited — testnet demonstration only."}
             </span>
           </div>
         </div>

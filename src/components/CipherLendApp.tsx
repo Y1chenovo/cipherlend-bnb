@@ -13,7 +13,6 @@ import {
   RefreshCw,
   Menu,
   X,
-  Shield,
   Languages,
 } from "lucide-react";
 import type {
@@ -28,7 +27,8 @@ import type {
 } from "@/lib/types";
 import { DICT } from "@/lib/i18n";
 import { formatUsd6, shortAddress } from "@/lib/math";
-import { connectMetaMaskBscTestnet } from "@/lib/browser-zama";
+import { connectMetaMaskBscTestnet, walletDecryptHandles } from "@/lib/browser-zama";
+import { BrandMark } from "./BrandAssets";
 import OverviewView from "./OverviewView";
 
 const VaultView = dynamic(() => import("./VaultView"), { ssr: false });
@@ -49,12 +49,12 @@ export default function CipherLendApp() {
   const [position, setPosition] = useState<PositionApiResponse | null>(null);
   const [events, setEvents] = useState<OnChainEventItem[]>([]);
   const [decrypted, setDecrypted] = useState<DecryptedVaultState | null>(null);
+  const [quickDecrypting, setQuickDecrypting] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
   const t = DICT[locale];
 
-  // Sync HTML data-theme attribute
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
@@ -111,6 +111,52 @@ export default function CipherLendApp() {
     fetchAll();
   }, [fetchAll]);
 
+  const handleQuickDecrypt = async () => {
+    setQuickDecrypting(true);
+    setWalletError(null);
+    try {
+      if (walletMode === "demo") {
+        const res = await fetch("/api/demo/decrypt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: "borrower" }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Decryption failed");
+        setDecrypted({
+          collateralRaw: BigInt(data.decrypted.collateralRaw),
+          debtRaw: BigInt(data.decrypted.debtRaw),
+          walletCWbnbRaw:
+            data.decrypted.walletCWbnbRaw !== null ? BigInt(data.decrypted.walletCWbnbRaw) : null,
+          walletCUsdcRaw:
+            data.decrypted.walletCUsdcRaw !== null ? BigInt(data.decrypted.walletCUsdcRaw) : null,
+          role: "borrower",
+          decryptedAt: Date.now(),
+        });
+      } else if (connectedAddress && protocol?.addresses && position) {
+        const out = await walletDecryptHandles({
+          account: connectedAddress,
+          items: [
+            { encryptedValue: position.position.collateralHandle, contractAddress: protocol.addresses.cipherLend },
+            { encryptedValue: position.position.debtHandle, contractAddress: protocol.addresses.cipherLend },
+          ],
+        });
+        setDecrypted({
+          collateralRaw: out[position.position.collateralHandle] ?? 0n,
+          debtRaw: out[position.position.debtHandle] ?? 0n,
+          walletCWbnbRaw: null,
+          walletCUsdcRaw: null,
+          role: "borrower",
+          decryptedAt: Date.now(),
+        });
+      }
+    } catch (err) {
+      setWalletError(err instanceof Error ? err.message : "Decryption failed");
+    } finally {
+      setQuickDecrypting(false);
+    }
+  };
+
   const handleConnectWallet = async () => {
     setWalletError(null);
     try {
@@ -149,15 +195,12 @@ export default function CipherLendApp() {
   const SidebarContent = (
     <div className="flex flex-col h-full justify-between p-4">
       <div>
-        {/* Brand Identity */}
-        <div className="flex items-center gap-2.5 px-2 pb-5 border-b border-[var(--border-subtle)]">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-amber-400 flex items-center justify-center shadow-sm shrink-0">
-            <Shield className="w-5 h-5 text-black stroke-[2.2]" />
-          </div>
+        <div className="flex items-center gap-2.5 px-1.5 pb-5 border-b border-[var(--border-subtle)]">
+          <BrandMark className="w-9 h-9 shrink-0" />
           <div className="min-w-0">
             <div className="text-sm font-bold tracking-tight flex items-center gap-1.5">
               <span>CipherLend</span>
-              <span className="text-[10px] font-mono-num font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]">
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]">
                 BNB
               </span>
             </div>
@@ -165,7 +208,6 @@ export default function CipherLendApp() {
           </div>
         </div>
 
-        {/* Navigation Links */}
         <nav className="mt-4 space-y-1">
           {navItems.map((item) => {
             const active = activeTab === item.id;
@@ -190,7 +232,6 @@ export default function CipherLendApp() {
         </nav>
       </div>
 
-      {/* Bottom Live Network Status */}
       <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
         <div className="surface-elevated p-3 space-y-1.5 text-[11px]">
           <div className="flex items-center justify-between gap-2">
@@ -199,7 +240,7 @@ export default function CipherLendApp() {
               {t.common.liveTestnet}
             </span>
             <span className="font-mono-num text-[10px] text-[var(--text-muted)] whitespace-nowrap">
-              FHEVM #10001
+              Zama FHE
             </span>
           </div>
           <div className="flex items-center justify-between gap-2 text-[var(--text-muted)] font-mono-num text-[10px]">
@@ -212,7 +253,6 @@ export default function CipherLendApp() {
           </div>
         </div>
 
-        {/* Mode Switcher */}
         <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px]">
           <button
             onClick={handleSwitchDemo}
@@ -222,7 +262,7 @@ export default function CipherLendApp() {
                 : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             }`}
           >
-            {locale === "zh" ? "演示金库" : "Demo Vault"}
+            {t.common.sandboxVault}
           </button>
           <button
             onClick={handleConnectWallet}
@@ -241,12 +281,10 @@ export default function CipherLendApp() {
 
   return (
     <div className="min-h-screen flex bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Desktop Fixed 240px Institutional Rail */}
       <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:fixed lg:inset-y-0 bg-[var(--bg-rail)] border-r border-[var(--border-subtle)] z-30">
         {SidebarContent}
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
@@ -266,9 +304,7 @@ export default function CipherLendApp() {
         </div>
       )}
 
-      {/* Main Content Area */}
       <div className="flex-1 flex flex-col lg:pl-60 min-w-0">
-        {/* Compact Sticky Top Bar */}
         <header className="sticky top-0 z-20 h-16 px-3 sm:px-4 lg:px-7 bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
@@ -324,15 +360,15 @@ export default function CipherLendApp() {
                 {walletMode === "metamask" && connectedAddress
                   ? shortAddress(connectedAddress)
                   : targetAddress
-                  ? `Demo ${shortAddress(targetAddress, 4, 4)}`
+                  ? shortAddress(targetAddress, 6, 4)
                   : t.common.connectWallet}
               </span>
               <span className="font-mono-num sm:hidden">
                 {walletMode === "metamask" && connectedAddress
                   ? shortAddress(connectedAddress, 4, 3)
                   : locale === "zh"
-                  ? "演示"
-                  : "Demo"}
+                  ? "体验"
+                  : "Vault"}
               </span>
             </button>
           </div>
@@ -347,7 +383,6 @@ export default function CipherLendApp() {
           </div>
         )}
 
-        {/* Active Workspace Panel */}
         <main className="flex-1 p-4 lg:p-7 max-w-[1440px] w-full mx-auto">
           {loading ? (
             <div className="surface-card p-12 text-center text-xs text-[var(--text-secondary)]">
@@ -359,6 +394,10 @@ export default function CipherLendApp() {
               protocol={protocol}
               position={position}
               events={events}
+              walletMode={walletMode}
+              decrypted={decrypted}
+              onQuickDecrypt={handleQuickDecrypt}
+              decrypting={quickDecrypting}
               onNavigateVault={() => setActiveTab("vault")}
             />
           ) : activeTab === "vault" ? (

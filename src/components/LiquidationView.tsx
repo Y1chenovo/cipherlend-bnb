@@ -55,6 +55,14 @@ export default function LiquidationView({
   } | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string; txHash?: string } | null>(null);
 
+  const [simPriceUsd, setSimPriceUsd] = useState<number>(450);
+  const [simCollatWbnb, setSimCollatWbnb] = useState<number>(2);
+  const [simDebtUsdc, setSimDebtUsdc] = useState<number>(800);
+
+  const live = protocol?.liveState;
+  const liqThreshBps = BigInt(live?.liquidationThresholdBps || 8250);
+  const liqBonusBps = BigInt(live?.liquidationBonusBps || 500);
+
   const defaultBorrower =
     protocol?.manifest?.demoParticipants?.healthyVaultBorrower || position?.address || "";
   const effectiveBorrower = (
@@ -71,15 +79,6 @@ export default function LiquidationView({
       setCustomCheck(data.liquidationCheck);
     }
   };
-
-  // Interactive stress-test simulator state
-  const [simPriceUsd, setSimPriceUsd] = useState<number>(450);
-  const [simCollatWbnb, setSimCollatWbnb] = useState<number>(2);
-  const [simDebtUsdc, setSimDebtUsdc] = useState<number>(800);
-
-  const live = protocol?.liveState;
-  const liqThreshBps = BigInt(live?.liquidationThresholdBps || 8250);
-  const liqBonusBps = BigInt(live?.liquidationBonusBps || 500);
 
   const simMetrics = useMemo(() => {
     const colRaw = BigInt(Math.round(simCollatWbnb * 1_000_000));
@@ -120,13 +119,13 @@ export default function LiquidationView({
           type: "ok",
           text:
             locale === "zh"
-              ? "已生成 1-Bit ebool 密文句柄并标记公开可解密！请等待约 8 秒后点击第 2 步获取 Zama KMS 证明。"
-              : "1-Bit underwater handle emitted & marked publicly decryptable! Wait ~8s then click Step 2 to fetch the Zama KMS proof.",
+              ? "已提交 1-Bit 偿付力判定，请稍候约 8 秒后点击第 2 步获取 KMS 证明。"
+              : "1-Bit solvency check submitted. Wait ~8s then click Step 2 to fetch the KMS proof.",
           txHash: data.txHash,
         });
       } else {
         if (!connectedAddress || !protocol?.addresses || !effectiveBorrower) {
-          throw new Error("Connect MetaMask and enter a valid target borrower address.");
+          throw new Error("Connect MetaMask and enter a valid vault address.");
         }
         const txHash = await walletSimpleWrite({
           account: connectedAddress,
@@ -136,7 +135,7 @@ export default function LiquidationView({
         });
         setFeedback({
           type: "ok",
-          text: "1-Bit check transaction confirmed on BSC Testnet!",
+          text: locale === "zh" ? "链上 1-Bit 判定交易已确认。" : "Solvency check confirmed on-chain.",
           txHash,
         });
         await loadCustomTarget(effectiveBorrower);
@@ -145,7 +144,7 @@ export default function LiquidationView({
     } catch (err) {
       setFeedback({
         type: "err",
-        text: err instanceof Error ? err.message : "Failed to request 1-bit check",
+        text: err instanceof Error ? err.message : "Failed to run check",
       });
     } finally {
       setStepBusy(null);
@@ -156,10 +155,7 @@ export default function LiquidationView({
     if (!activeHandle || !effectiveBorrower) {
       setFeedback({
         type: "err",
-        text:
-          locale === "zh"
-            ? "请先执行第 1 步在链上生成 1-Bit 穿仓判定句柄。"
-            : "Run Step 1 first to emit a 1-bit underwater handle on-chain.",
+        text: locale === "zh" ? "请先执行第 1 步发起链上判定。" : "Run Step 1 first to generate a solvency check.",
       });
       return;
     }
@@ -172,7 +168,7 @@ export default function LiquidationView({
         body: JSON.stringify({ borrower: effectiveBorrower, handle: activeHandle }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "KMS public decryption failed");
+      if (!res.ok) throw new Error(data.error || "KMS proof fetch failed");
       setKmsProof({
         handle: data.handle,
         isUnderwater: Boolean(data.isUnderwater),
@@ -182,7 +178,7 @@ export default function LiquidationView({
     } catch (err) {
       setFeedback({
         type: "err",
-        text: err instanceof Error ? err.message : "Failed to fetch Zama KMS proof",
+        text: err instanceof Error ? err.message : "KMS verification failed",
       });
     } finally {
       setStepBusy(null);
@@ -198,8 +194,8 @@ export default function LiquidationView({
         type: "err",
         text:
           locale === "zh"
-            ? "合约禁止自清算（SelfLiquidationDisabled），请输入其他借款人金库地址。"
-            : "Self-liquidation is disabled on-chain. Enter another borrower's vault address.",
+            ? "协议不支持自清算，请输入其他借款人金库地址。"
+            : "Self-liquidation is disabled. Enter another vault address.",
       });
       return;
     }
@@ -221,7 +217,7 @@ export default function LiquidationView({
       });
       setFeedback({
         type: "ok",
-        text: "Liquidation executed & verified on-chain via FHE.checkSignatures!",
+        text: locale === "zh" ? "KMS 验签通过，加密清算已结算。" : "KMS signature verified and liquidation settled.",
         txHash,
       });
       await loadCustomTarget(effectiveBorrower);
@@ -229,7 +225,7 @@ export default function LiquidationView({
     } catch (err) {
       setFeedback({
         type: "err",
-        text: err instanceof Error ? err.message : "Liquidation execution failed",
+        text: err instanceof Error ? err.message : "Settlement failed",
       });
     } finally {
       setStepBusy(null);
@@ -240,27 +236,25 @@ export default function LiquidationView({
 
   return (
     <div className="space-y-5">
-      {/* Top 2-Column Matched-Height Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-        {/* Left: Live 1-Bit Checker & KMS Proof Runner */}
+        {/* Left: 1-Bit Solvency Engine */}
         <div className="xl:col-span-6 surface-card p-5 flex flex-col justify-between">
           <div>
             <div className="pb-4 border-b border-[var(--border-subtle)]">
               <h2 className="text-sm font-semibold flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-[var(--accent-emerald)]" />
-                {t.liquidation.checkerTitle}
+                {t.liquidation.engineTitle}
               </h2>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                {t.liquidation.checkerSub}
+                {t.liquidation.engineSub}
               </p>
             </div>
 
-            {/* Active Check Telemetry */}
             {walletMode === "metamask" && (
               <div className="mt-4 grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
                 <div className="sm:col-span-8">
                   <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                    {t.liquidation.targetBorrower}
+                    {t.liquidation.targetVault}
                   </label>
                   <input
                     type="text"
@@ -277,7 +271,7 @@ export default function LiquidationView({
                 </div>
                 <div className="sm:col-span-4">
                   <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                    {locale === "zh" ? "最大代偿 (cUSDC)" : "Max Repay (cUSDC)"}
+                    {locale === "zh" ? "代偿上限 (cUSDC)" : "Max Repay (cUSDC)"}
                   </label>
                   <input
                     type="text"
@@ -291,21 +285,21 @@ export default function LiquidationView({
             )}
 
             <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
-              <div className="surface-elevated p-3">
-                <div className="text-[11px] text-[var(--text-muted)]">{t.liquidation.targetBorrower}</div>
+              <div className="surface-elevated p-3.5">
+                <div className="text-[11px] text-[var(--text-muted)]">{t.liquidation.targetVault}</div>
                 <div className="mt-1 font-mono-num text-[var(--text-primary)]">
                   {effectiveBorrower ? shortAddress(effectiveBorrower, 8, 6) : "—"}
                 </div>
               </div>
-              <div className="surface-elevated p-3">
+              <div className="surface-elevated p-3.5">
                 <div className="text-[11px] text-[var(--text-muted)]">
                   {check && check.requestedAt > 0
                     ? locale === "zh"
-                      ? "检查绑定上下文"
-                      : "Check Bound Context"
+                      ? "判定绑定上下文"
+                      : "Bound Context"
                     : locale === "zh"
-                    ? "当前金库 & 预言机纪元"
-                    : "Current Vault & Oracle"}
+                    ? "当前金库状态"
+                    : "Current Context"}
                 </div>
                 <div className="mt-1 font-mono-num text-[var(--text-primary)]">
                   {check && check.requestedAt > 0
@@ -313,17 +307,21 @@ export default function LiquidationView({
                     : `Nonce #${position?.position.positionNonce ?? 0} · Epoch #${live?.oracleEpoch ?? 0}`}
                 </div>
               </div>
-              <div className="col-span-2 surface-elevated p-3 flex items-center justify-between gap-2">
-                <div>
+              <div className="col-span-2 surface-elevated p-3.5 flex items-center justify-between gap-2">
+                <div className="min-w-0">
                   <div className="text-[11px] text-[var(--text-muted)]">
-                    {locale === "zh" ? "1-Bit 穿仓判定密文句柄 (ebool)" : "1-Bit Underwater Handle (ebool)"}
+                    {locale === "zh" ? "最新 1-Bit 加密判定凭证" : "Latest 1-Bit Predicate Handle"}
                   </div>
-                  <div className="mt-1 font-mono-num text-xs">
-                    {activeHandle ? shortHandle(activeHandle) : "No check requested for current nonce"}
+                  <div className="mt-1 font-mono-num text-xs truncate">
+                    {activeHandle
+                      ? shortHandle(activeHandle)
+                      : locale === "zh"
+                      ? "尚未发起判定"
+                      : "No active check yet"}
                   </div>
                 </div>
                 <span
-                  className={`text-[11px] font-medium px-2 py-0.5 rounded shrink-0 ${
+                  className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full shrink-0 ${
                     check?.isActive
                       ? "bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]"
                       : "bg-[var(--bg-canvas)] text-[var(--text-muted)]"
@@ -331,23 +329,22 @@ export default function LiquidationView({
                 >
                   {check?.executed
                     ? locale === "zh"
-                      ? "已执行"
-                      : "Executed"
+                      ? "已结算"
+                      : "Settled"
                     : check?.isActive
                     ? locale === "zh"
-                      ? "有效中 (15m TTL)"
-                      : "Active (15m TTL)"
+                      ? "有效中 (15m)"
+                      : "Active (15m)"
                     : locale === "zh"
-                    ? "空闲"
-                    : "Idle"}
+                    ? "待发起"
+                    : "Ready"}
                 </span>
               </div>
             </div>
 
-            {/* KMS Proof Display */}
             {kmsProof && (
               <div
-                className={`mt-4 p-3.5 rounded-xl border text-xs space-y-2 ${
+                className={`mt-4 p-3.5 rounded-xl border text-xs space-y-1.5 ${
                   kmsProof.isUnderwater
                     ? "bg-[var(--accent-danger-soft)] border-[var(--accent-danger)]/40"
                     : "bg-[var(--accent-emerald-soft)] border-[var(--accent-emerald)]/40"
@@ -361,12 +358,12 @@ export default function LiquidationView({
                   )}
                   <span>
                     {kmsProof.isUnderwater
-                      ? t.liquidation.kmsResultUnderwater
-                      : t.liquidation.kmsResultSafe}
+                      ? t.liquidation.underwaterResult
+                      : t.liquidation.safeResult}
                   </span>
                 </div>
                 <div className="font-mono-num text-[11px] text-[var(--text-secondary)]">
-                  Zama KMS Proof: {kmsProof.proofBytes} bytes · {shortAddress(kmsProof.decryptionProof, 14, 10)}
+                  KMS Signature Proof: {kmsProof.proofBytes} B · {shortAddress(kmsProof.decryptionProof, 12, 8)}
                 </div>
               </div>
             )}
@@ -403,7 +400,7 @@ export default function LiquidationView({
                 className="py-2.5 px-3.5 rounded-xl text-xs font-semibold bg-[var(--accent-indigo)] text-white hover:opacity-95 disabled:opacity-40 transition flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {stepBusy === "check" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {t.liquidation.step1Btn}
+                {t.liquidation.step1}
               </button>
 
               <button
@@ -412,7 +409,7 @@ export default function LiquidationView({
                 className="py-2.5 px-3.5 rounded-xl text-xs font-semibold bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent-emerald)] disabled:opacity-40 transition flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {stepBusy === "kms" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {t.liquidation.step2Btn}
+                {t.liquidation.step2}
               </button>
             </div>
 
@@ -423,26 +420,26 @@ export default function LiquidationView({
             >
               {stepBusy === "exec" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <Lock className="w-3.5 h-3.5" />
-              {t.liquidation.step3Btn}
+              {t.liquidation.step3}
             </button>
           </div>
         </div>
 
-        {/* Right: Verified Live BSC Testnet KMS Liquidation Proof */}
+        {/* Right: Verified Live Settlement Record */}
         <div className="xl:col-span-6 surface-card p-5 flex flex-col justify-between">
           <div>
             <div className="pb-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-[var(--accent-emerald)]" />
-                  {t.liquidation.liveProofTitle}
+                  {t.liquidation.verifiedFlowTitle}
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  {t.liquidation.liveProofSub}
+                  {t.liquidation.verifiedFlowSub}
                 </p>
               </div>
-              <span className="text-[11px] font-mono-num px-2 py-0.5 rounded bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] shrink-0">
-                Chain 97 Verified
+              <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] shrink-0">
+                {locale === "zh" ? "链上已验证" : "Verified Live"}
               </span>
             </div>
 
@@ -451,26 +448,26 @@ export default function LiquidationView({
                 {[
                   {
                     step: "01",
-                    title: locale === "zh" ? "预言机价格冲击 ($600 → $450)" : "Oracle Price Shock ($600 → $450)",
-                    desc: locale === "zh" ? "测试金库 LTV 升至 88.89%，突破 82.5% 清算线" : "Test vault LTV rises to 88.89% (> 82.5% threshold)",
+                    title: locale === "zh" ? "市场价格回调（$600 → $450）" : "Market Drawdown ($600 → $450)",
+                    desc: locale === "zh" ? "测试金库质押率升至 88.9%，触及 82.5% 清算线" : "Vault LTV rises to 88.9%, crossing 82.5% threshold",
                     tx: manifest.transactions.priceShockTo450,
                   },
                   {
                     step: "02",
-                    title: locale === "zh" ? "发起 1-Bit 链上穿仓检查" : "Request 1-Bit Underwater Handle",
-                    desc: `ebool: ${shortHandle(manifest.verifiedLiveResults.liquidationUnderwaterHandle)}`,
+                    title: locale === "zh" ? "链上 1-Bit 偿付力判定" : "On-Chain 1-Bit Solvency Check",
+                    desc: locale === "zh" ? "仅公开是否穿仓，不披露抵押与债务规模" : "Exposes only underwater boolean — zero balance leak",
                     tx: manifest.transactions.requestLiquidationCheck,
                   },
                   {
                     step: "03",
-                    title: locale === "zh" ? "Zama KMS 门限验签 + 密文清算结算" : "Zama KMS Proof Verification + Encrypted Seizure",
-                    desc: `Cleartext=${String(manifest.verifiedLiveResults.liquidationKmsCleartext).toUpperCase()} · KMS Proof ${manifest.verifiedLiveResults.liquidationKmsProofBytes} bytes`,
+                    title: locale === "zh" ? "Zama KMS 门限验签与密文清算" : "KMS Signature Verification & Settlement",
+                    desc: `KMS Proof ${manifest.verifiedLiveResults.liquidationKmsProofBytes} B · ${locale === "zh" ? "同态复检后按 5% 激励扣押" : "Re-checked on-chain with 5% bonus"}`,
                     tx: manifest.transactions.executeLiquidation,
                   },
                   {
                     step: "04",
-                    title: locale === "zh" ? "恢复预言机常态价格 ($450 → $600)" : "Restore Normal Oracle Feed ($450 → $600)",
-                    desc: locale === "zh" ? "健康演示金库继续维持 50% 安全 LTV" : "Healthy demo vault remains active at 50% LTV",
+                    title: locale === "zh" ? "参考价回归常态（$450 → $600）" : "Reference Feed Restored ($450 → $600)",
+                    desc: locale === "zh" ? "体验金库维持 50% 健康质押率" : "Sandbox vault stays healthy at 50% LTV",
                     tx: manifest.transactions.restorePriceTo600,
                   },
                 ].map((item) => (
@@ -505,50 +502,54 @@ export default function LiquidationView({
               </div>
             ) : (
               <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-                {locale === "zh"
-                  ? "部署至 BSC 测试网后，此处将自动载入全部真实 KMS 清算链上哈希。"
-                  : "Live Chain 97 KMS liquidation receipts populate automatically once deployed."}
+                {t.common.notDeployed}
               </div>
             )}
           </div>
 
           <div className="mt-4 pt-3 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
             {locale === "zh"
-              ? "抗 DoS + 抗抢跑机制：执行时在密文内同态复检 _isUnderwater —— 真实补仓/还款会静默按 0 结算保护借款人，而 0 金额垃圾交易无法阻断清算；前 60 秒由发起者独占执行。"
-              : "Anti-DoS & Anti-Frontrunning: Homomorphically re-checks _isUnderwater on execution — genuine top-ups silently zero seizure, while 0-value spam cannot cancel liquidation; 60s requester exclusivity prevents 3rd-party griefing."}
+              ? "抗 DoS 保护：执行结算时在密文内二次复检偿付力 —— 真实补仓可安全保护金库，恶意 0 金额垃圾交易无法阻断清算；前 60 秒由发起者独占。"
+              : "DoS-Resistant Execution: Re-verifies solvency homomorphically at settlement — real top-ups protect the vault while zero-value spam cannot stall liquidation; 60s requester exclusivity blocks front-running."}
           </div>
         </div>
       </div>
 
-      {/* Bottom Full-Width Q32/Q40 Stress Simulator */}
+      {/* Bottom Interactive Price Shock Simulator */}
       <div className="surface-card p-5">
         <div className="pb-4 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold flex items-center gap-2">
               <SlidersHorizontal className="w-4 h-4 text-[var(--accent-gold)]" />
-              {t.liquidation.simulatorTitle}
+              {t.liquidation.simTitle}
             </h2>
             <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              {t.liquidation.simulatorSub}
+              {t.liquidation.simSub}
             </p>
           </div>
           <span
-            className={`text-xs font-mono-num font-semibold px-2.5 py-1 rounded-full ${
+            className={`text-xs font-medium px-2.5 py-1 rounded-full ${
               simMetrics.underwater
                 ? "bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]"
                 : "bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]"
             }`}
           >
-            1-Bit Output: {simMetrics.underwater ? "TRUE (UNDERWATER)" : "FALSE (HEALTHY)"}
+            {simMetrics.underwater
+              ? locale === "zh"
+                ? "判定结果：已穿仓（可清算）"
+                : "Status: Underwater (Eligible)"
+              : locale === "zh"
+              ? "判定结果：健康（不可清算）"
+              : "Status: Healthy (Protected)"}
           </span>
         </div>
 
         <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
           <div className="lg:col-span-5 space-y-4 text-xs">
             <div>
-              <div className="flex justify-between mb-1">
+              <div className="flex justify-between mb-1.5">
                 <span className="text-[var(--text-secondary)]">
-                  {locale === "zh" ? "模拟 WBNB 预言机价格" : "Simulated WBNB Oracle Price"}
+                  {locale === "zh" ? "模拟 WBNB 市场价格" : "Simulated WBNB Price"}
                 </span>
                 <span className="font-mono-num font-semibold text-[var(--accent-gold)]">
                   ${simPriceUsd.toFixed(0)}
@@ -568,7 +569,7 @@ export default function LiquidationView({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                  {locale === "zh" ? "抵押品 (cWBNB)" : "Collateral (cWBNB)"}
+                  {locale === "zh" ? "抵押数量 (cWBNB)" : "Collateral (cWBNB)"}
                 </label>
                 <input
                   type="number"
@@ -581,7 +582,7 @@ export default function LiquidationView({
               </div>
               <div>
                 <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                  {locale === "zh" ? "债务 (cUSDC)" : "Debt (cUSDC)"}
+                  {locale === "zh" ? "借贷债务 (cUSDC)" : "Debt (cUSDC)"}
                 </label>
                 <input
                   type="number"
@@ -596,48 +597,48 @@ export default function LiquidationView({
           </div>
 
           <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="surface-elevated p-3">
+            <div className="surface-elevated p-3.5">
               <div className="text-[11px] text-[var(--text-muted)]">
-                {locale === "zh" ? "实时 LTV" : "Effective LTV"}
+                {locale === "zh" ? "实时质押率" : "Effective LTV"}
               </div>
               <div className="mt-1 text-base font-semibold font-mono-num">
                 {simMetrics.ltvPct.toFixed(2)}%
               </div>
               <div className="text-[10px] text-[var(--text-muted)]">
-                Collat {formatUsd6(simMetrics.collateralUsd6, 0)}
+                {formatUsd6(simMetrics.collateralUsd6, 0)}
               </div>
             </div>
 
-            <div className="surface-elevated p-3">
+            <div className="surface-elevated p-3.5">
               <div className="text-[11px] text-[var(--text-muted)]">
-                {locale === "zh" ? "可覆盖偿还上限" : "Max Coverable"}
+                {locale === "zh" ? "可覆盖偿还上限" : "Coverable Cap"}
               </div>
               <div className="mt-1 text-base font-semibold font-mono-num">
                 {formatUsd6(simMetrics.liqMath.maxCoverableRaw, 2)}
               </div>
               <div className="text-[10px] text-[var(--text-muted)]">
-                {locale === "zh" ? "坏账自动截断保护" : "Bad-debt cap"}
+                {locale === "zh" ? "防清算人坏账亏损" : "Bad-debt cap"}
               </div>
             </div>
 
-            <div className="surface-elevated p-3">
+            <div className="surface-elevated p-3.5">
               <div className="text-[11px] text-[var(--text-muted)]">
-                {locale === "zh" ? "实际偿还 cUSDC" : "Actual Repaid"}
+                {locale === "zh" ? "实际代偿 cUSDC" : "Actual Repaid"}
               </div>
               <div className="mt-1 text-base font-semibold font-mono-num text-[var(--accent-emerald)]">
                 {simMetrics.underwater ? formatUnits6(simMetrics.liqMath.actualRepaidRaw, 2) : "0.00"}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">cUSDCMock</div>
+              <div className="text-[10px] text-[var(--text-muted)]">cUSDC</div>
             </div>
 
-            <div className="surface-elevated p-3">
+            <div className="surface-elevated p-3.5">
               <div className="text-[11px] text-[var(--text-muted)]">
-                {locale === "zh" ? "扣押 cWBNB (+5%)" : "Seized cWBNB (+5%)"}
+                {locale === "zh" ? "清算扣押 (+5%)" : "Seized (+5%)"}
               </div>
               <div className="mt-1 text-base font-semibold font-mono-num text-[var(--accent-gold)]">
                 {simMetrics.underwater ? formatUnits6(simMetrics.liqMath.seizedCollateralRaw, 4) : "0.0000"}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">Q40 Exact Math</div>
+              <div className="text-[10px] text-[var(--text-muted)]">cWBNB</div>
             </div>
           </div>
         </div>
